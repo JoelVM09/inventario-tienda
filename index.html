@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VM Movil</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="barra">
+    <div class="titulo">
+      <h1>VM Movil</h1>
+      <p id="resumen"></p>
+    </div>
+    <div class="respaldo">
+      <span id="ultimo-respaldo"></span>
+      <button type="button" id="exportar" class="claro">Exportar respaldo</button>
+      <button type="button" id="importar" class="claro">Importar respaldo</button>
+      <input id="archivo-respaldo" type="file" accept=".json,application/json" hidden>
+    </div>
+  </header>
+
+  <main class="contenido">
+    <section class="panel">
+      <h2 id="titulo-form">Nuevo articulo</h2>
+      <form id="formulario">
+        <label>Nombre
+          <input id="nombre" type="text" required maxlength="80">
+        </label>
+        <label>Categoria
+          <select id="categoria" required>
+            <option value="">Selecciona una categoria</option>
+          </select>
+        </label>
+        <label>Codigo (SKU)
+          <input id="sku" type="text" maxlength="40">
+        </label>
+        <label>Cantidad
+          <input id="cantidad" type="number" min="0" step="1" value="0" required>
+        </label>
+        <label>Stock minimo (avisa cuando quede esta cantidad o menos)
+          <input id="minimo" type="number" min="0" step="1" value="0" required>
+        </label>
+        <label>Precio
+          <input id="precio" type="number" min="0" step="0.01" value="0" required>
+        </label>
+        <label>Imagen
+          <input id="imagen" type="file" accept="image/*">
+        </label>
+        <div id="vista" class="vista" hidden>
+          <img id="vista-img" alt="Vista previa">
+          <button type="button" id="quitar-imagen" class="secundario">Quitar imagen</button>
+        </div>
+        <button type="submit" id="boton-guardar">Guardar articulo</button>
+        <button type="button" id="boton-cancelar" class="secundario" hidden>Cancelar edicion</button>
+      </form>
+    </section>
+
+    <section class="panel">
+      <div class="encabezado-panel">
+        <h2>Articulos</h2>
+        <button type="button" id="exportar-csv" class="secundario">Exportar lista (CSV)</button>
+      </div>
+
+      <div id="alerta" class="alerta" role="status" hidden></div>
+
+      <div class="filtros">
+        <input id="buscador" type="search" placeholder="Buscar por nombre, SKU o categoria">
+        <select id="filtro-estado" aria-label="Filtrar por estado">
+          <option value="todos">Todos los estados</option>
+          <option value="disponible">Disponible</option>
+          <option value="bajo">Stock bajo</option>
+          <option value="agotado">Agotado</option>
+        </select>
+        <select id="filtro-categoria" aria-label="Filtrar por categoria">
+          <option value="todas">Todas las categorias</option>
+        </select>
+        <select id="orden" aria-label="Ordenar articulos">
+          <option value="nombre">Ordenar: nombre (A-Z)</option>
+          <option value="cantidad-asc">Ordenar: cantidad, menor a mayor</option>
+          <option value="cantidad-desc">Ordenar: cantidad, mayor a menor</option>
+          <option value="precio-asc">Ordenar: precio, menor a mayor</option>
+          <option value="precio-desc">Ordenar: precio, mayor a menor</option>
+        </select>
+      </div>
+
+      <table>
+        <thead>
+          <tr><th>Imagen</th><th>Nombre</th><th>Cantidad</th><th>Precio</th><th>Estado</th><th>Acciones</th></tr>
+        </thead>
+        <tbody id="lista"></tbody>
+      </table>
+      <p id="vacio" class="vacio"></p>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

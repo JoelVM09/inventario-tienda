@@ -1,0 +1,194 @@
+:root {
+  --fondo: #eef1f4;
+  --papel: #ffffff;
+  --tinta: #1d2733;
+  --suave: #5c6b7a;
+  --linea: #d5dbe1;
+  --acento: #1f6f5c;
+  --agotado: #b3402f;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--fondo);
+  color: var(--tinta);
+  font-family: "Segoe UI", system-ui, sans-serif;
+  line-height: 1.5;
+}
+
+.barra {
+  background: var(--tinta);
+  color: #fff;
+  padding: 1.2rem 1.5rem;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+.barra h1 { margin: 0; font-size: 1.5rem; }
+.barra p { margin: 0; color: #b9c4cf; }
+
+.contenido {
+  max-width: 1000px;
+  margin: 1.5rem auto;
+  padding: 0 1rem;
+  display: grid;
+  grid-template-columns: 300px 1fr;
+  gap: 1.5rem;
+  align-items: start;
+}
+
+.panel {
+  background: var(--papel);
+  border: 1px solid var(--linea);
+  border-radius: 6px;
+  padding: 1.2rem;
+}
+.panel h2 { margin: 0 0 1rem; font-size: 1.1rem; }
+
+form { display: grid; grid-template-columns: minmax(0, 1fr); gap: .9rem; }
+label { display: grid; gap: .25rem; font-size: .9rem; color: var(--suave); }
+input {
+  width: 100%;
+  font: inherit;
+  padding: .55rem .6rem;
+  border: 1px solid var(--linea);
+  border-radius: 4px;
+  color: var(--tinta);
+}
+input:focus-visible, button:focus-visible {
+  outline: 2px solid var(--acento);
+  outline-offset: 1px;
+}
+button {
+  font: inherit;
+  padding: .65rem;
+  border: 0;
+  border-radius: 4px;
+  background: var(--acento);
+  color: #fff;
+  cursor: pointer;
+}
+button:hover { filter: brightness(1.1); }
+
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: .6rem .5rem; border-bottom: 1px solid var(--linea); }
+th { font-size: .85rem; color: var(--suave); font-weight: 600; }
+
+.estado { padding: .15rem .6rem; border-radius: 99px; font-size: .8rem; color: #fff; }
+.estado.disponible { background: var(--acento); }
+.estado.agotado { background: var(--agotado); }
+
+.vacio { color: var(--suave); margin: 1rem 0 0; }
+
+@media (max-width: 760px) {
+  .contenido { grid-template-columns: 1fr; }
+}
+
+/* ===== Etapa 2: imagenes, acciones y botones secundarios ===== */
+button.secundario {
+  background: transparent;
+  color: var(--tinta);
+  border: 1px solid var(--linea);
+}
+button.peligro {
+  background: transparent;
+  color: var(--agotado);
+  border: 1px solid var(--agotado);
+}
+td button { padding: .3rem .6rem; font-size: .85rem; margin-right: .3rem; }
+
+.miniatura {
+  width: 48px;
+  height: 48px;
+  object-fit: cover;
+  border-radius: 4px;
+  display: block;
+  background: var(--fondo);
+}
+
+.vista { display: grid; gap: .5rem; }
+.vista img { max-width: 100%; max-height: 160px; object-fit: contain; border-radius: 4px; }
+.vista[hidden], #boton-cancelar[hidden] { display: none; }
+
+/* ===== Etapa 3: buscador, filtros y alertas ===== */
+:root { --aviso: #a86a00; }
+
+select {
+  width: 100%;
+  font: inherit;
+  padding: .55rem .6rem;
+  border: 1px solid var(--linea);
+  border-radius: 4px;
+  color: var(--tinta);
+  background: var(--papel);
+}
+select:focus-visible { outline: 2px solid var(--acento); outline-offset: 1px; }
+
+.filtros {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: .6rem;
+  margin-bottom: 1rem;
+}
+.filtros input { grid-column: 1 / -1; }
+
+.alerta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem;
+  padding: .6rem .8rem;
+  margin-bottom: 1rem;
+  border-left: 4px solid var(--aviso);
+  background: #fbf3e2;
+  font-size: .9rem;
+}
+.alerta[hidden] { display: none; }
+.alerta button { padding: .25rem .6rem; font-size: .85rem; }
+
+.estado.bajo { background: var(--aviso); }
+
+.detalle { font-size: .8rem; color: var(--suave); }
+
+/* ===== Etapa 4: respaldo ===== */
+.titulo { display: flex; align-items: baseline; gap: 1rem; flex-wrap: wrap; }
+.respaldo {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  flex-wrap: wrap;
+  color: #b9c4cf;
+  font-size: .85rem;
+}
+.respaldo .vencido { color: #f2c46d; }
+button.claro {
+  background: transparent;
+  color: #fff;
+  border: 1px solid #6b7a89;
+  padding: .4rem .8rem;
+  font-size: .85rem;
+}
+
+/* ===== Etapa 5: cantidad rapida, orden y exportar lista ===== */
+.encabezado-panel {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: .6rem;
+  flex-wrap: wrap;
+  margin-bottom: 1rem;
+}
+.encabezado-panel h2 { margin: 0; }
+.encabezado-panel button { padding: .4rem .8rem; font-size: .85rem; }
+
+.filtros #orden { grid-column: 1 / -1; }
+
+.cantidad { display: flex; align-items: center; gap: .4rem; }
+.cantidad span { min-width: 1.6rem; text-align: center; }
+.cantidad button.paso { padding: .1rem .55rem; margin-right: 0; font-size: 1rem; line-height: 1.3; }
+
+button:disabled { opacity: .4; cursor: not-allowed; }

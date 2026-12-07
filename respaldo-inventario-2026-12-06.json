@@ -1,0 +1,40 @@
+{
+  "app": "inventario",
+  "version": 1,
+  "fecha": "2026-12-07T01:11:31.458Z",
+  "articulos": [
+    {
+      "categoria": "Otros",
+      "sku": "",
+      "minimo": 0,
+      "imagen": "",
+      "id": "mxcisxzx",
+      "nombre": "Cover iphone12",
+      "cantidad": 0,
+      "precio": 100,
+      "estado": "agotado"
+    },
+    {
+      "categoria": "Otros",
+      "sku": "TEC-4",
+      "minimo": 1,
+      "imagen": "",
+      "id": "mxckgw7c",
+      "nombre": "Tecno Pova 4",
+      "cantidad": 3,
+      "precio": 5000,
+      "estado": "disponible"
+    },
+    {
+      "categoria": "Otros",
+      "sku": "C-USB",
+      "minimo": 2,
+      "imagen": "",
+      "id": "mxckhpbg",
+      "nombre": "cable usb",
+      "cantidad": 2,
+      "precio": 200,
+      "estado": "bajo"
+    }
+  ]
+}
