@@ -3,26 +3,83 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#2563eb">
   <title>VM Movil</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header class="barra">
-    <div class="titulo">
+    <div class="barra-interior">
       <h1>VM Movil</h1>
-      <p id="resumen"></p>
-    </div>
-    <div class="respaldo">
-      <span id="ultimo-respaldo"></span>
-      <button type="button" id="exportar" class="claro">Exportar respaldo</button>
-      <button type="button" id="importar" class="claro">Importar respaldo</button>
-      <input id="archivo-respaldo" type="file" accept=".json,application/json" hidden>
+      <details class="menu-respaldo" id="menu-respaldo">
+        <summary>Respaldo</summary>
+        <div class="menu-caja">
+          <p id="ultimo-respaldo"></p>
+          <button type="button" id="exportar" class="secundario">Exportar respaldo</button>
+          <button type="button" id="importar" class="secundario">Importar respaldo</button>
+          <button type="button" id="exportar-csv" class="secundario">Exportar lista (CSV)</button>
+          <input id="archivo-respaldo" type="file" accept=".json,application/json" hidden>
+        </div>
+      </details>
     </div>
   </header>
 
-  <main class="contenido">
-    <section class="panel">
-      <h2 id="titulo-form">Nuevo articulo</h2>
+  <main class="pagina">
+    <section class="resumen" aria-label="Resumen del inventario">
+      <div class="chip">
+        <span class="chip-num" id="stat-articulos">0</span>
+        <span class="chip-txt">Articulos</span>
+      </div>
+      <button type="button" class="chip chip-bajo" id="chip-bajo" aria-pressed="false">
+        <span class="chip-num" id="stat-bajo">0</span>
+        <span class="chip-txt">Stock bajo</span>
+      </button>
+      <button type="button" class="chip chip-agotado" id="chip-agotado" aria-pressed="false">
+        <span class="chip-num" id="stat-agotado">0</span>
+        <span class="chip-txt">Agotados</span>
+      </button>
+      <div class="chip chip-valor">
+        <span class="chip-num" id="stat-valor">$0.00</span>
+        <span class="chip-txt">Valor total</span>
+      </div>
+    </section>
+
+    <div class="buscar">
+      <input id="buscador" type="search" placeholder="Buscar por nombre, SKU o categoria">
+    </div>
+
+    <div class="filtros">
+      <select id="filtro-estado" aria-label="Filtrar por estado">
+        <option value="todos">Todos los estados</option>
+        <option value="disponible">Disponible</option>
+        <option value="bajo">Stock bajo</option>
+        <option value="agotado">Agotado</option>
+      </select>
+      <select id="filtro-categoria" aria-label="Filtrar por categoria">
+        <option value="todas">Todas las categorias</option>
+      </select>
+      <select id="orden" aria-label="Ordenar articulos">
+        <option value="nombre">Ordenar: nombre (A-Z)</option>
+        <option value="cantidad-asc">Ordenar: cantidad, menor a mayor</option>
+        <option value="cantidad-desc">Ordenar: cantidad, mayor a menor</option>
+        <option value="precio-asc">Ordenar: precio, menor a mayor</option>
+        <option value="precio-desc">Ordenar: precio, mayor a menor</option>
+      </select>
+    </div>
+
+    <div id="lista" class="rejilla"></div>
+    <p id="vacio" class="vacio" hidden></p>
+  </main>
+
+  <button type="button" id="nuevo" class="fab">+ Nuevo articulo</button>
+
+  <dialog id="dialogo-form">
+    <div class="dialogo-contenido">
+      <div class="dialogo-cabecera">
+        <h2 id="titulo-form">Nuevo articulo</h2>
+        <button type="button" id="cerrar-form" class="icono" aria-label="Cerrar">&times;</button>
+      </div>
+
       <form id="formulario">
         <label>Nombre
           <input id="nombre" type="text" required maxlength="80">
@@ -32,67 +89,43 @@
             <option value="">Selecciona una categoria</option>
           </select>
         </label>
-        <label>Codigo (SKU)
-          <input id="sku" type="text" maxlength="40">
-        </label>
-        <label>Cantidad
-          <input id="cantidad" type="number" min="0" step="1" value="0" required>
-        </label>
-        <label>Stock minimo (avisa cuando quede esta cantidad o menos)
-          <input id="minimo" type="number" min="0" step="1" value="0" required>
-        </label>
-        <label>Precio
-          <input id="precio" type="number" min="0" step="0.01" value="0" required>
-        </label>
-        <label>Imagen
-          <input id="imagen" type="file" accept="image/*">
-        </label>
+        <div class="fila-2">
+          <label>Cantidad
+            <input id="cantidad" type="number" inputmode="numeric" min="0" step="1" value="0" required>
+          </label>
+          <label>Stock minimo
+            <input id="minimo" type="number" inputmode="numeric" min="0" step="1" value="0" required>
+          </label>
+        </div>
+        <small class="ayuda">El stock minimo avisa cuando queden esas unidades o menos.</small>
+        <div class="fila-2">
+          <label>Precio
+            <input id="precio" type="number" inputmode="decimal" min="0" step="0.01" value="0" required>
+          </label>
+          <label>Codigo (SKU)
+            <input id="sku" type="text" maxlength="40">
+          </label>
+        </div>
+
+        <div class="campo">
+          <span>Imagen</span>
+          <label class="archivo">
+            <input id="imagen" type="file" accept="image/*" class="solo-lectores">
+            Elegir imagen
+          </label>
+        </div>
         <div id="vista" class="vista" hidden>
           <img id="vista-img" alt="Vista previa">
           <button type="button" id="quitar-imagen" class="secundario">Quitar imagen</button>
         </div>
-        <button type="submit" id="boton-guardar">Guardar articulo</button>
-        <button type="button" id="boton-cancelar" class="secundario" hidden>Cancelar edicion</button>
+
+        <div class="acciones-form">
+          <button type="submit" id="boton-guardar">Guardar articulo</button>
+          <button type="button" id="boton-cancelar" class="secundario">Cancelar</button>
+        </div>
       </form>
-    </section>
-
-    <section class="panel">
-      <div class="encabezado-panel">
-        <h2>Articulos</h2>
-        <button type="button" id="exportar-csv" class="secundario">Exportar lista (CSV)</button>
-      </div>
-
-      <div id="alerta" class="alerta" role="status" hidden></div>
-
-      <div class="filtros">
-        <input id="buscador" type="search" placeholder="Buscar por nombre, SKU o categoria">
-        <select id="filtro-estado" aria-label="Filtrar por estado">
-          <option value="todos">Todos los estados</option>
-          <option value="disponible">Disponible</option>
-          <option value="bajo">Stock bajo</option>
-          <option value="agotado">Agotado</option>
-        </select>
-        <select id="filtro-categoria" aria-label="Filtrar por categoria">
-          <option value="todas">Todas las categorias</option>
-        </select>
-        <select id="orden" aria-label="Ordenar articulos">
-          <option value="nombre">Ordenar: nombre (A-Z)</option>
-          <option value="cantidad-asc">Ordenar: cantidad, menor a mayor</option>
-          <option value="cantidad-desc">Ordenar: cantidad, mayor a menor</option>
-          <option value="precio-asc">Ordenar: precio, menor a mayor</option>
-          <option value="precio-desc">Ordenar: precio, mayor a menor</option>
-        </select>
-      </div>
-
-      <table>
-        <thead>
-          <tr><th>Imagen</th><th>Nombre</th><th>Cantidad</th><th>Precio</th><th>Estado</th><th>Acciones</th></tr>
-        </thead>
-        <tbody id="lista"></tbody>
-      </table>
-      <p id="vacio" class="vacio"></p>
-    </section>
-  </main>
+    </div>
+  </dialog>
 
   <script src="app.js"></script>
 </body>

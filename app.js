@@ -139,25 +139,24 @@ let imagenActual = "";
 const formulario = document.getElementById("formulario");
 const lista = document.getElementById("lista");
 const vacio = document.getElementById("vacio");
-const resumen = document.getElementById("resumen");
 const campoImagen = document.getElementById("imagen");
 const vista = document.getElementById("vista");
 const vistaImg = document.getElementById("vista-img");
 const tituloForm = document.getElementById("titulo-form");
 const botonGuardar = document.getElementById("boton-guardar");
 const botonCancelar = document.getElementById("boton-cancelar");
-const alerta = document.getElementById("alerta");
+const dialogo = document.getElementById("dialogo-form");
+const statArticulos = document.getElementById("stat-articulos");
+const statBajo = document.getElementById("stat-bajo");
+const statAgotado = document.getElementById("stat-agotado");
+const statValor = document.getElementById("stat-valor");
+const chipBajo = document.getElementById("chip-bajo");
+const chipAgotado = document.getElementById("chip-agotado");
 const buscador = document.getElementById("buscador");
 const filtroEstado = document.getElementById("filtro-estado");
 const filtroCategoria = document.getElementById("filtro-categoria");
 const selectorOrden = document.getElementById("orden");
 const campoCategoria = document.getElementById("categoria");
-
-function crearCelda(texto) {
-  const td = document.createElement("td");
-  td.textContent = texto;
-  return td;
-}
 
 function crearBoton(texto, clase, alHacerClic) {
   const boton = document.createElement("button");
@@ -189,103 +188,95 @@ function llenarCategorias() {
   }
 }
 
-function dibujarAlerta(bajos, agotados) {
-  alerta.replaceChildren();
-  alerta.hidden = bajos + agotados === 0;
-  if (alerta.hidden) return;
+// Construye la tarjeta de un articulo
+function crearTarjeta(a) {
+  const tarjeta = document.createElement("article");
+  tarjeta.className = "tarjeta " + a.estado;
 
-  alerta.append("Atencion:");
-  if (bajos > 0) {
-    alerta.append(crearBoton("Stock bajo (" + bajos + ")", "secundario", () => {
-      filtroEstado.value = "bajo";
-      dibujar();
-    }));
+  const foto = document.createElement(a.imagen ? "img" : "div");
+  foto.className = "tarjeta-foto";
+  if (a.imagen) {
+    foto.src = a.imagen;
+    foto.alt = a.nombre;
   }
-  if (agotados > 0) {
-    alerta.append(crearBoton("Agotados (" + agotados + ")", "secundario", () => {
-      filtroEstado.value = "agotado";
-      dibujar();
-    }));
+
+  const info = document.createElement("div");
+  info.className = "tarjeta-info";
+  const nombre = document.createElement("h3");
+  nombre.textContent = a.nombre;
+  info.append(nombre);
+
+  if (a.categoria || a.sku) {
+    const detalle = document.createElement("p");
+    detalle.className = "detalle";
+    if (a.categoria) {
+      const pastilla = document.createElement("span");
+      pastilla.className = "categoria";
+      pastilla.textContent = a.categoria;
+      detalle.append(pastilla);
+    }
+    if (a.sku) detalle.append("SKU " + a.sku);
+    info.append(detalle);
   }
+
+  const etiqueta = document.createElement("span");
+  etiqueta.className = "estado " + a.estado;
+  etiqueta.textContent = ETIQUETAS[a.estado];
+  const precio = document.createElement("span");
+  precio.className = "precio";
+  precio.textContent = "$" + formatoDinero(a.precio);
+  const fila = document.createElement("div");
+  fila.className = "tarjeta-fila";
+  fila.append(etiqueta, precio);
+  info.append(fila);
+
+  const menos = crearBoton("-", "secundario", () => cambiarCantidad(a, -1));
+  menos.disabled = a.cantidad === 0;
+  menos.setAttribute("aria-label", "Restar uno a " + a.nombre);
+  const mas = crearBoton("+", "secundario", () => cambiarCantidad(a, 1));
+  mas.setAttribute("aria-label", "Sumar uno a " + a.nombre);
+  const numero = document.createElement("span");
+  numero.textContent = a.cantidad;
+  const cantidad = document.createElement("div");
+  cantidad.className = "cantidad";
+  cantidad.append(menos, numero, mas);
+
+  const acciones = document.createElement("div");
+  acciones.className = "acciones";
+  acciones.append(
+    crearBoton("Editar", "secundario", () => empezarEdicion(a)),
+    crearBoton("Eliminar", "secundario peligro", () => borrar(a))
+  );
+
+  const pie = document.createElement("div");
+  pie.className = "tarjeta-pie";
+  pie.append(cantidad, acciones);
+
+  tarjeta.append(foto, info, pie);
+  return tarjeta;
 }
 
 function dibujar() {
-  lista.replaceChildren();
   const visibles = articulosFiltrados();
-
-  for (const a of visibles) {
-    const fila = document.createElement("tr");
-
-    const celdaImg = document.createElement("td");
-    const foto = document.createElement(a.imagen ? "img" : "div");
-    foto.className = "miniatura";
-    if (a.imagen) {
-      foto.src = a.imagen;
-      foto.alt = a.nombre;
-    }
-    celdaImg.append(foto);
-
-    const celdaNombre = document.createElement("td");
-    celdaNombre.append(a.nombre);
-    const detalleTexto = [a.categoria, a.sku && "SKU " + a.sku].filter(Boolean).join(", ");
-    if (detalleTexto) {
-      const detalle = document.createElement("div");
-      detalle.className = "detalle";
-      detalle.textContent = detalleTexto;
-      celdaNombre.append(detalle);
-    }
-
-    const celdaEstado = document.createElement("td");
-    const etiqueta = document.createElement("span");
-    etiqueta.className = "estado " + a.estado;
-    etiqueta.textContent = ETIQUETAS[a.estado];
-    celdaEstado.append(etiqueta);
-
-    const celdaCantidad = document.createElement("td");
-    const controles = document.createElement("div");
-    controles.className = "cantidad";
-    const menos = crearBoton("-", "secundario paso", () => cambiarCantidad(a, -1));
-    menos.disabled = a.cantidad === 0;
-    menos.setAttribute("aria-label", "Restar uno a " + a.nombre);
-    const mas = crearBoton("+", "secundario paso", () => cambiarCantidad(a, 1));
-    mas.setAttribute("aria-label", "Sumar uno a " + a.nombre);
-    const numero = document.createElement("span");
-    numero.textContent = a.cantidad;
-    controles.append(menos, numero, mas);
-    celdaCantidad.append(controles);
-
-    const celdaAcciones = document.createElement("td");
-    celdaAcciones.append(
-      crearBoton("Editar", "secundario", () => empezarEdicion(a)),
-      crearBoton("Eliminar", "peligro", () => borrar(a))
-    );
-
-    fila.append(
-      celdaImg,
-      celdaNombre,
-      celdaCantidad,
-      crearCelda("$" + formatoDinero(a.precio)),
-      celdaEstado,
-      celdaAcciones
-    );
-    lista.append(fila);
-  }
+  lista.replaceChildren(...visibles.map(crearTarjeta));
 
   // Mensaje cuando no hay nada que mostrar
   vacio.hidden = visibles.length > 0;
   vacio.textContent =
     articulos.length === 0
-      ? "Todavia no hay articulos. Agrega el primero con el formulario."
+      ? "Todavia no hay articulos. Pulsa + Nuevo articulo para agregar el primero."
       : "Ningun articulo coincide con la busqueda o los filtros.";
 
-  // Los conteos usan TODOS los articulos, no solo los visibles
+  // Las cajitas de resumen usan TODOS los articulos, no solo los visibles
   const bajos = articulos.filter((a) => a.estado === "bajo").length;
   const agotados = articulos.filter((a) => a.estado === "agotado").length;
   const valorTotal = articulos.reduce((suma, a) => suma + a.cantidad * a.precio, 0);
-  resumen.textContent =
-    articulos.length + " articulos, " + bajos + " con stock bajo, " + agotados +
-    " agotados, valor total $" + formatoDinero(valorTotal);
-  dibujarAlerta(bajos, agotados);
+  statArticulos.textContent = articulos.length;
+  statBajo.textContent = bajos;
+  statAgotado.textContent = agotados;
+  statValor.textContent = "$" + formatoDinero(valorTotal);
+  chipBajo.setAttribute("aria-pressed", String(filtroEstado.value === "bajo"));
+  chipAgotado.setAttribute("aria-pressed", String(filtroEstado.value === "agotado"));
 }
 
 function mostrarVista() {
@@ -300,7 +291,6 @@ function limpiarFormulario() {
   mostrarVista();
   tituloForm.textContent = "Nuevo articulo";
   botonGuardar.textContent = "Guardar articulo";
-  botonCancelar.hidden = true;
 }
 
 function empezarEdicion(a) {
@@ -316,9 +306,13 @@ function empezarEdicion(a) {
   mostrarVista();
   tituloForm.textContent = "Editar articulo";
   botonGuardar.textContent = "Guardar cambios";
-  botonCancelar.hidden = false;
-  formulario.scrollIntoView({ behavior: "smooth" });
-  document.getElementById("nombre").focus();
+  dialogo.showModal();
+}
+
+// Abre el formulario vacio para un articulo nuevo
+function abrirNuevo() {
+  limpiarFormulario();
+  dialogo.showModal();
 }
 
 async function borrar(a) {
@@ -367,7 +361,22 @@ document.getElementById("quitar-imagen").addEventListener("click", () => {
   mostrarVista();
 });
 
-botonCancelar.addEventListener("click", limpiarFormulario);
+// Ventana del formulario: abrir, cerrar y limpiar
+document.getElementById("nuevo").addEventListener("click", abrirNuevo);
+document.getElementById("cerrar-form").addEventListener("click", () => dialogo.close());
+botonCancelar.addEventListener("click", () => dialogo.close());
+dialogo.addEventListener("close", limpiarFormulario); // se limpia sola al cerrarse, por cualquier via
+dialogo.addEventListener("click", (evento) => {
+  if (evento.target === dialogo) dialogo.close(); // clic en el fondo oscuro
+});
+
+// Tocar "Stock bajo" o "Agotados" filtra; tocarlo otra vez quita el filtro
+function alternarFiltro(estado) {
+  filtroEstado.value = filtroEstado.value === estado ? "todos" : estado;
+  dibujar();
+}
+chipBajo.addEventListener("click", () => alternarFiltro("bajo"));
+chipAgotado.addEventListener("click", () => alternarFiltro("agotado"));
 
 // Cada vez que el usuario escribe o cambia un filtro, se vuelve a dibujar
 buscador.addEventListener("input", dibujar);
@@ -402,8 +411,7 @@ formulario.addEventListener("submit", async (evento) => {
   }
 
   dibujar();
-  limpiarFormulario();
-  document.getElementById("nombre").focus();
+  dialogo.close(); // al cerrarse, el formulario se limpia solo
 });
 
 // ===== 5. RESPALDO: exportar e importar =====
@@ -412,6 +420,7 @@ const botonExportar = document.getElementById("exportar");
 const botonImportar = document.getElementById("importar");
 const archivoRespaldo = document.getElementById("archivo-respaldo");
 const textoRespaldo = document.getElementById("ultimo-respaldo");
+const menuRespaldo = document.getElementById("menu-respaldo");
 
 function fechaLocal() {
   const hoy = new Date();
@@ -443,7 +452,9 @@ function mostrarUltimoRespaldo() {
   } else {
     textoRespaldo.textContent = "Ultimo respaldo: hace " + dias + (dias === 1 ? " dia" : " dias");
   }
-  textoRespaldo.classList.toggle("vencido", dias === null || dias >= 7);
+  const pendiente = dias === null || dias >= 7;
+  textoRespaldo.classList.toggle("vencido", pendiente);
+  menuRespaldo.classList.toggle("pendiente", pendiente); // punto de aviso en el boton
 }
 
 function exportarRespaldo() {
@@ -547,6 +558,14 @@ async function importarRespaldo(archivo) {
 
 botonExportar.addEventListener("click", exportarRespaldo);
 document.getElementById("exportar-csv").addEventListener("click", exportarCSV);
+
+// El menu se cierra al usar un boton o al tocar fuera de el
+menuRespaldo.addEventListener("click", (evento) => {
+  if (evento.target.closest("button")) menuRespaldo.open = false;
+});
+document.addEventListener("click", (evento) => {
+  if (!menuRespaldo.contains(evento.target)) menuRespaldo.open = false;
+});
 botonImportar.addEventListener("click", () => archivoRespaldo.click());
 archivoRespaldo.addEventListener("change", async () => {
   const archivo = archivoRespaldo.files[0];
