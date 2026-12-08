@@ -1,15 +1,18 @@
 // ===== 1. ALMACEN: IndexedDB (unico lugar que sabe donde se guardan los datos) =====
 const NOMBRE_BD = "inventario_bd";
 const TABLA = "articulos";
+const TABLA_VENTAS = "ventas";
 
 let bdPromesa = null;
 
 function abrirBD() {
   if (!bdPromesa) {
     bdPromesa = new Promise((resolver, rechazar) => {
-      const peticion = indexedDB.open(NOMBRE_BD, 1);
+      const peticion = indexedDB.open(NOMBRE_BD, 2); // version 2: agrega la tabla de ventas
       peticion.onupgradeneeded = () => {
-        peticion.result.createObjectStore(TABLA, { keyPath: "id" });
+        const bd = peticion.result;
+        if (!bd.objectStoreNames.contains(TABLA)) bd.createObjectStore(TABLA, { keyPath: "id" });
+        if (!bd.objectStoreNames.contains(TABLA_VENTAS)) bd.createObjectStore(TABLA_VENTAS, { keyPath: "id" });
       };
       peticion.onsuccess = () => resolver(peticion.result);
       peticion.onerror = () => rechazar(peticion.error);
@@ -18,11 +21,11 @@ function abrirBD() {
   return bdPromesa;
 }
 
-async function hacer(modo, accion) {
+async function hacer(modo, accion, tabla = TABLA) {
   const bd = await abrirBD();
   return new Promise((resolver, rechazar) => {
-    const transaccion = bd.transaction(TABLA, modo);
-    const peticion = accion(transaccion.objectStore(TABLA));
+    const transaccion = bd.transaction(tabla, modo);
+    const peticion = accion(transaccion.objectStore(tabla));
     transaccion.oncomplete = () => resolver(peticion.result);
     transaccion.onerror = () => rechazar(transaccion.error);
   });
@@ -32,15 +35,19 @@ const cargarArticulos = () => hacer("readonly", (tabla) => tabla.getAll());
 const guardarArticulo = (articulo) => hacer("readwrite", (tabla) => tabla.put(articulo));
 const eliminarArticulo = (id) => hacer("readwrite", (tabla) => tabla.delete(id));
 
-// Guarda una lista completa en una sola transaccion: o se guardan todos o ninguno
-async function guardarVarios(lista) {
+const cargarVentas = () => hacer("readonly", (tabla) => tabla.getAll(), TABLA_VENTAS);
+
+// Guarda articulos y ventas en UNA sola transaccion: o se guarda todo o no se guarda nada.
+// Asi, si algo falla a medias, nunca queda el stock restado sin la venta registrada.
+async function guardarTodo(listaArticulos, listaVentas = []) {
   const bd = await abrirBD();
   return new Promise((resolver, rechazar) => {
-    const transaccion = bd.transaction(TABLA, "readwrite");
-    const tabla = transaccion.objectStore(TABLA);
-    for (const a of lista) tabla.put(a);
+    const transaccion = bd.transaction([TABLA, TABLA_VENTAS], "readwrite");
+    for (const a of listaArticulos) transaccion.objectStore(TABLA).put(a);
+    for (const v of listaVentas) transaccion.objectStore(TABLA_VENTAS).put(v);
     transaccion.oncomplete = () => resolver();
     transaccion.onerror = () => rechazar(transaccion.error);
+    transaccion.onabort = () => rechazar(transaccion.error);
   });
 }
 
@@ -133,6 +140,8 @@ function reducirImagen(archivo, maximo = 400) {
 
 // ===== 3. PANTALLA =====
 let articulos = [];
+let ventas = [];  // ventas ya registradas
+let carrito = []; // lo que se esta por vender: [{ id, cantidad }]
 let editandoId = null;
 let imagenActual = "";
 
@@ -152,6 +161,8 @@ const statAgotado = document.getElementById("stat-agotado");
 const statValor = document.getElementById("stat-valor");
 const chipBajo = document.getElementById("chip-bajo");
 const chipAgotado = document.getElementById("chip-agotado");
+const statVentasHoy = document.getElementById("stat-ventas-hoy");
+const statVentasMes = document.getElementById("stat-ventas-mes");
 const buscador = document.getElementById("buscador");
 const filtroEstado = document.getElementById("filtro-estado");
 const filtroCategoria = document.getElementById("filtro-categoria");
@@ -275,6 +286,18 @@ function dibujar() {
   statBajo.textContent = bajos;
   statAgotado.textContent = agotados;
   statValor.textContent = "$" + formatoDinero(valorTotal);
+
+  // Dinero vendido hoy y este mes (se compara con la fecha local del dispositivo)
+  const ahora = new Date();
+  const esDeHoy = (v) => new Date(v.fecha).toDateString() === ahora.toDateString();
+  const esDeEsteMes = (v) => {
+    const f = new Date(v.fecha);
+    return f.getFullYear() === ahora.getFullYear() && f.getMonth() === ahora.getMonth();
+  };
+  const sumar = (lista) => lista.reduce((suma, v) => suma + v.total, 0);
+  const vigentes = ventas.filter((v) => !v.anulada); // las ventas anuladas no suman
+  statVentasHoy.textContent = "$" + formatoDinero(sumar(vigentes.filter(esDeHoy)));
+  statVentasMes.textContent = "$" + formatoDinero(sumar(vigentes.filter(esDeEsteMes)));
   chipBajo.setAttribute("aria-pressed", String(filtroEstado.value === "bajo"));
   chipAgotado.setAttribute("aria-pressed", String(filtroEstado.value === "agotado"));
 }
@@ -414,7 +437,371 @@ formulario.addEventListener("submit", async (evento) => {
   dialogo.close(); // al cerrarse, el formulario se limpia solo
 });
 
-// ===== 5. RESPALDO: exportar e importar =====
+// ===== 5. CAJA: carrito y ventas =====
+const dialogoCaja = document.getElementById("dialogo-caja");
+const cajaBuscar = document.getElementById("caja-buscar");
+const cajaResultados = document.getElementById("caja-resultados");
+const cajaNota = document.getElementById("caja-nota");
+const cajaCarrito = document.getElementById("caja-carrito");
+const cajaVacio = document.getElementById("caja-vacio");
+const cajaTotal = document.getElementById("caja-total");
+const botonFinalizar = document.getElementById("caja-finalizar");
+const botonVaciar = document.getElementById("caja-vaciar");
+const contadorCaja = document.getElementById("caja-contador");
+const aviso = document.getElementById("aviso");
+const MAX_RESULTADOS = 8;
+
+// Mensaje corto que aparece unos segundos y se va solo
+let temporizadorAviso = null;
+function mostrarAviso(texto) {
+  aviso.textContent = texto;
+  aviso.hidden = false;
+  clearTimeout(temporizadorAviso);
+  temporizadorAviso = setTimeout(() => { aviso.hidden = true; }, 3500);
+}
+
+function cantidadEnCarrito(id) {
+  const linea = carrito.find((l) => l.id === id);
+  return linea ? linea.cantidad : 0;
+}
+
+function totalCarrito() {
+  const suma = carrito.reduce((s, l) => {
+    const a = articulos.find((x) => x.id === l.id);
+    return s + (a ? a.precio * l.cantidad : 0);
+  }, 0);
+  return Math.round(suma * 100) / 100; // evita decimales raros como 0.30000000000000004
+}
+
+// Nunca se puede vender mas de lo que hay: se corrige el carrito si el stock cambio
+function ajustarCarrito() {
+  carrito = carrito
+    .map((l) => {
+      const a = articulos.find((x) => x.id === l.id);
+      return { id: l.id, cantidad: Math.min(l.cantidad, a ? a.cantidad : 0) };
+    })
+    .filter((l) => l.cantidad > 0);
+}
+
+function agregarAlCarrito(a) {
+  const linea = carrito.find((l) => l.id === a.id);
+  if (linea) {
+    if (linea.cantidad < a.cantidad) linea.cantidad += 1;
+  } else if (a.cantidad > 0) {
+    carrito.push({ id: a.id, cantidad: 1 });
+  }
+  dibujarCaja();
+}
+
+// Suma o resta una unidad en el carrito; si llega a 0, el articulo sale del carrito
+function cambiarLinea(a, cambio) {
+  const linea = carrito.find((l) => l.id === a.id);
+  if (!linea) return;
+  linea.cantidad = Math.min(a.cantidad, linea.cantidad + cambio);
+  if (linea.cantidad <= 0) carrito = carrito.filter((l) => l !== linea);
+  dibujarCaja();
+}
+
+function crearMiniatura(a) {
+  const mini = document.createElement(a.imagen ? "img" : "div");
+  mini.className = "miniatura-caja";
+  if (a.imagen) {
+    mini.src = a.imagen;
+    mini.alt = a.nombre;
+  }
+  return mini;
+}
+
+// Una fila de la lista de busqueda (con su boton Agregar)
+function filaResultado(a) {
+  const enCarrito = cantidadEnCarrito(a.id);
+  const info = document.createElement("div");
+  const nombre = document.createElement("strong");
+  nombre.textContent = a.nombre;
+  const detalle = document.createElement("small");
+  detalle.textContent =
+    "$" + formatoDinero(a.precio) + ", " + (a.cantidad === 0 ? "agotado" : "quedan " + a.cantidad);
+  info.append(nombre, detalle);
+
+  const texto = a.cantidad === 0 ? "Agotado" : enCarrito >= a.cantidad ? "En carrito" : "Agregar";
+  const boton = crearBoton(texto, "", () => agregarAlCarrito(a));
+  boton.disabled = a.cantidad === 0 || enCarrito >= a.cantidad;
+
+  const fila = document.createElement("div");
+  fila.className = "fila-caja";
+  fila.append(crearMiniatura(a), info, boton);
+  return fila;
+}
+
+// Una fila del carrito (con - y +)
+function filaCarrito(linea, a) {
+  const info = document.createElement("div");
+  const nombre = document.createElement("strong");
+  nombre.textContent = a.nombre;
+  const detalle = document.createElement("small");
+  detalle.textContent =
+    linea.cantidad + " x $" + formatoDinero(a.precio) + " = $" + formatoDinero(a.precio * linea.cantidad);
+  info.append(nombre, detalle);
+
+  const menos = crearBoton("-", "secundario", () => cambiarLinea(a, -1));
+  menos.setAttribute("aria-label", "Quitar una unidad de " + a.nombre);
+  const mas = crearBoton("+", "secundario", () => cambiarLinea(a, 1));
+  mas.setAttribute("aria-label", "Agregar una unidad de " + a.nombre);
+  mas.disabled = linea.cantidad >= a.cantidad;
+  const numero = document.createElement("span");
+  numero.textContent = linea.cantidad;
+  const controles = document.createElement("div");
+  controles.className = "cantidad";
+  controles.append(menos, numero, mas);
+
+  const fila = document.createElement("div");
+  fila.className = "fila-caja carrito";
+  fila.append(info, controles);
+  return fila;
+}
+
+function dibujarCaja() {
+  ajustarCarrito();
+
+  // Lista de busqueda: con la caja de texto vacia muestra los primeros por orden alfabetico
+  const texto = cajaBuscar.value.trim().toLowerCase();
+  const coincidencias = articulos
+    .filter((a) => !texto || [a.nombre, a.sku, a.categoria].join(" ").toLowerCase().includes(texto))
+    .sort(ORDENES.nombre);
+  cajaResultados.replaceChildren(...coincidencias.slice(0, MAX_RESULTADOS).map(filaResultado));
+  cajaNota.textContent =
+    coincidencias.length === 0
+      ? "Ningun articulo coincide."
+      : coincidencias.length > MAX_RESULTADOS
+        ? "Mostrando " + MAX_RESULTADOS + " de " + coincidencias.length + ". Escribe para buscar."
+        : "";
+  cajaNota.hidden = !cajaNota.textContent;
+
+  // Carrito
+  cajaCarrito.replaceChildren(
+    ...carrito.map((l) => filaCarrito(l, articulos.find((a) => a.id === l.id)))
+  );
+  cajaVacio.hidden = carrito.length > 0;
+  cajaTotal.textContent = "$" + formatoDinero(totalCarrito());
+  botonFinalizar.disabled = carrito.length === 0;
+  botonVaciar.disabled = carrito.length === 0;
+
+  // Numerito en el boton Caja: cuantas unidades hay en el carrito
+  const unidades = carrito.reduce((suma, l) => suma + l.cantidad, 0);
+  contadorCaja.textContent = unidades;
+  contadorCaja.hidden = unidades === 0;
+}
+
+function abrirCaja() {
+  cajaBuscar.value = "";
+  dibujarCaja();
+  dialogoCaja.showModal();
+}
+
+// Cambia en la lista de memoria los articulos que se acaban de guardar en la base
+function reemplazarArticulos(nuevos) {
+  for (const nuevo of nuevos) {
+    articulos[articulos.findIndex((x) => x.id === nuevo.id)] = nuevo;
+  }
+}
+
+async function finalizarCompra() {
+  if (carrito.length === 0) return;
+
+  const lineas = carrito.map((l) => ({ a: articulos.find((x) => x.id === l.id), cantidad: l.cantidad }));
+  if (lineas.some((l) => !l.a || l.cantidad > l.a.cantidad)) {
+    alert("Hay articulos sin stock suficiente. Revisa el carrito.");
+    dibujarCaja();
+    return;
+  }
+
+  const total = totalCarrito();
+  const unidades = lineas.reduce((suma, l) => suma + l.cantidad, 0);
+  if (!confirm("Cobrar $" + formatoDinero(total) + " por " + unidades + (unidades === 1 ? " unidad?" : " unidades?"))) return;
+
+  // La venta guarda el precio de ESE momento, aunque despues cambies el precio del articulo
+  const venta = {
+    id: Date.now().toString(36),
+    fecha: new Date().toISOString(),
+    total: total,
+    items: lineas.map((l) => ({ id: l.a.id, nombre: l.a.nombre, cantidad: l.cantidad, precio: l.a.precio })),
+  };
+
+  // Copias con el stock ya restado (todavia no se toca la lista real)
+  const actualizados = lineas.map(({ a, cantidad }) => {
+    const nueva = a.cantidad - cantidad;
+    return { ...a, cantidad: nueva, estado: calcularEstado(nueva, a.minimo) };
+  });
+
+  try {
+    await guardarTodo(actualizados, [venta]);
+  } catch {
+    alert("No se pudo registrar la venta. No se hizo ningun cambio.");
+    return;
+  }
+
+  // Solo si se guardo bien, se actualiza lo que ve el usuario
+  reemplazarArticulos(actualizados);
+  ventas.push(venta);
+  carrito = [];
+  dibujar();
+  dibujarCaja();
+  dialogoCaja.close();
+  mostrarAviso("Venta registrada: $" + formatoDinero(total));
+}
+
+document.getElementById("abrir-caja").addEventListener("click", abrirCaja);
+document.getElementById("cerrar-caja").addEventListener("click", () => dialogoCaja.close());
+dialogoCaja.addEventListener("click", (evento) => {
+  if (evento.target === dialogoCaja) dialogoCaja.close();
+});
+cajaBuscar.addEventListener("input", dibujarCaja);
+botonFinalizar.addEventListener("click", finalizarCompra);
+botonVaciar.addEventListener("click", () => {
+  carrito = [];
+  dibujarCaja();
+});
+
+// ===== 6. HISTORIAL: ver y anular ventas =====
+const dialogoHistorial = document.getElementById("dialogo-historial");
+const historialPeriodo = document.getElementById("historial-periodo");
+const historialResumen = document.getElementById("historial-resumen");
+const historialLista = document.getElementById("historial-lista");
+const historialVacio = document.getElementById("historial-vacio");
+const MAX_VENTAS_MOSTRADAS = 100;
+
+function formatoFecha(iso) {
+  return new Date(iso).toLocaleString("es-DO", {
+    day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit",
+  });
+}
+
+// Una tarjeta de venta, con su boton Anular si todavia esta vigente
+function filaVenta(v) {
+  const total = document.createElement("strong");
+  total.textContent = "$" + formatoDinero(v.total);
+  const fecha = document.createElement("small");
+  fecha.textContent = formatoFecha(v.fecha);
+  const datos = document.createElement("div");
+  datos.append(total, fecha);
+
+  const cabecera = document.createElement("div");
+  cabecera.className = "venta-cabecera";
+  cabecera.append(datos);
+  if (v.anulada) {
+    const etiqueta = document.createElement("span");
+    etiqueta.className = "estado agotado";
+    etiqueta.textContent = "Anulada";
+    cabecera.append(etiqueta);
+  }
+
+  const items = document.createElement("ul");
+  items.className = "venta-items";
+  for (const i of v.items) {
+    const li = document.createElement("li");
+    li.textContent = i.cantidad + " x " + i.nombre + " ($" + formatoDinero(i.precio) + " c/u)";
+    items.append(li);
+  }
+
+  const tarjeta = document.createElement("article");
+  tarjeta.className = "venta" + (v.anulada ? " anulada" : "");
+  tarjeta.append(cabecera, items);
+
+  if (v.anulada) {
+    if (v.fechaAnulacion) {
+      const nota = document.createElement("small");
+      nota.textContent = "Anulada el " + formatoFecha(v.fechaAnulacion);
+      tarjeta.append(nota);
+    }
+  } else {
+    tarjeta.append(crearBoton("Anular venta", "secundario peligro", () => anularVenta(v)));
+  }
+  return tarjeta;
+}
+
+function dibujarHistorial() {
+  const ahora = new Date();
+  const enPeriodo = (v) => {
+    const f = new Date(v.fecha);
+    if (historialPeriodo.value === "hoy") return f.toDateString() === ahora.toDateString();
+    if (historialPeriodo.value === "mes") {
+      return f.getFullYear() === ahora.getFullYear() && f.getMonth() === ahora.getMonth();
+    }
+    return true;
+  };
+
+  // Mas recientes primero
+  const seleccion = ventas.filter(enPeriodo).sort((a, b) => Date.parse(b.fecha) - Date.parse(a.fecha));
+  const vigentes = seleccion.filter((v) => !v.anulada);
+  const anuladas = seleccion.length - vigentes.length;
+  const suma = Math.round(vigentes.reduce((s, v) => s + v.total, 0) * 100) / 100;
+
+  let texto = vigentes.length + (vigentes.length === 1 ? " venta" : " ventas") + ", $" + formatoDinero(suma);
+  if (anuladas > 0) texto += " (" + anuladas + (anuladas === 1 ? " anulada no se cuenta)" : " anuladas no se cuentan)");
+  if (seleccion.length > MAX_VENTAS_MOSTRADAS) texto += ". Mostrando las " + MAX_VENTAS_MOSTRADAS + " mas recientes.";
+  historialResumen.textContent = texto;
+
+  historialLista.replaceChildren(...seleccion.slice(0, MAX_VENTAS_MOSTRADAS).map(filaVenta));
+  historialVacio.hidden = seleccion.length > 0;
+}
+
+function abrirHistorial(periodo) {
+  historialPeriodo.value = periodo;
+  dibujarHistorial();
+  dialogoHistorial.showModal();
+}
+
+// Anular = devolver las unidades al inventario y marcar la venta (no se borra, queda como registro)
+async function anularVenta(v) {
+  if (v.anulada) return;
+  const mensaje = "Anular la venta de $" + formatoDinero(v.total) + "?\n\nLas unidades se devolveran al inventario.";
+  if (!confirm(mensaje)) return;
+
+  // Copias con el stock ya devuelto (un Map evita problemas si un articulo aparece dos veces)
+  const nuevos = new Map();
+  const faltantes = [];
+  for (const item of v.items) {
+    const base = nuevos.get(item.id) || articulos.find((a) => a.id === item.id);
+    if (!base) {
+      faltantes.push(item.nombre); // el articulo se elimino: no hay donde devolverlo
+      continue;
+    }
+    const cantidad = base.cantidad + item.cantidad;
+    nuevos.set(item.id, { ...base, cantidad: cantidad, estado: calcularEstado(cantidad, base.minimo) });
+  }
+
+  const anulada = { ...v, anulada: true, fechaAnulacion: new Date().toISOString() };
+  try {
+    await guardarTodo([...nuevos.values()], [anulada]);
+  } catch {
+    alert("No se pudo anular la venta. No se hizo ningun cambio.");
+    return;
+  }
+
+  // Solo si se guardo bien, se actualiza lo que ve el usuario
+  reemplazarArticulos([...nuevos.values()]);
+  ventas[ventas.findIndex((x) => x.id === v.id)] = anulada;
+  dibujar();
+  dibujarCaja();
+  dibujarHistorial();
+
+  let aviso = "Venta anulada. Las unidades volvieron al inventario.";
+  if (faltantes.length > 0) {
+    aviso += "\n\nEstos articulos ya no existen y no se pudo devolver su stock: " + faltantes.join(", ") + ".";
+  }
+  alert(aviso);
+}
+
+document.getElementById("abrir-historial").addEventListener("click", () => abrirHistorial("hoy"));
+document.getElementById("chip-hoy").addEventListener("click", () => abrirHistorial("hoy"));
+document.getElementById("chip-mes").addEventListener("click", () => abrirHistorial("mes"));
+document.getElementById("cerrar-historial").addEventListener("click", () => dialogoHistorial.close());
+dialogoHistorial.addEventListener("click", (evento) => {
+  if (evento.target === dialogoHistorial) dialogoHistorial.close();
+});
+historialPeriodo.addEventListener("change", dibujarHistorial);
+
+// ===== 7. RESPALDO: exportar e importar =====
 const CLAVE_RESPALDO = "inventario_ultimo_respaldo";
 const botonExportar = document.getElementById("exportar");
 const botonImportar = document.getElementById("importar");
@@ -460,9 +847,10 @@ function mostrarUltimoRespaldo() {
 function exportarRespaldo() {
   const datos = {
     app: "inventario",
-    version: 1,
+    version: 2,
     fecha: new Date().toISOString(),
     articulos: articulos,
+    ventas: ventas,
   };
   descargarArchivo(
     JSON.stringify(datos, null, 2),
@@ -530,6 +918,44 @@ function limpiarImportado(a) {
   });
 }
 
+// Revisa una venta importada, igual que esArticuloValido revisa los articulos
+function esVentaValida(v) {
+  return (
+    v !== null &&
+    typeof v === "object" &&
+    typeof v.id === "string" &&
+    typeof v.fecha === "string" && !Number.isNaN(Date.parse(v.fecha)) &&
+    typeof v.total === "number" && v.total >= 0 &&
+    (v.anulada === undefined || typeof v.anulada === "boolean") &&
+    (v.fechaAnulacion === undefined ||
+      (typeof v.fechaAnulacion === "string" && !Number.isNaN(Date.parse(v.fechaAnulacion)))) &&
+    Array.isArray(v.items) &&
+    v.items.every(
+      (i) =>
+        i !== null &&
+        typeof i === "object" &&
+        typeof i.nombre === "string" &&
+        Number.isInteger(i.cantidad) && i.cantidad > 0 &&
+        typeof i.precio === "number" && i.precio >= 0
+    )
+  );
+}
+
+function limpiarVenta(v) {
+  const texto = (x) => (typeof x === "string" ? x.trim() : "");
+  const limpia = {
+    id: v.id,
+    fecha: v.fecha,
+    total: v.total,
+    items: v.items.map((i) => ({ id: texto(i.id), nombre: texto(i.nombre), cantidad: i.cantidad, precio: i.precio })),
+  };
+  if (v.anulada === true) {
+    limpia.anulada = true;
+    if (v.fechaAnulacion) limpia.fechaAnulacion = v.fechaAnulacion;
+  }
+  return limpia;
+}
+
 async function importarRespaldo(archivo) {
   let datos;
   try {
@@ -540,20 +966,26 @@ async function importarRespaldo(archivo) {
   }
 
   const lista = datos && datos.articulos;
-  if (!Array.isArray(lista) || !lista.every(esArticuloValido)) {
+  const listaVentas = (datos && datos.ventas) || []; // los respaldos viejos no traen ventas
+  if (
+    !Array.isArray(lista) || !lista.every(esArticuloValido) ||
+    !Array.isArray(listaVentas) || !listaVentas.every(esVentaValida)
+  ) {
     alert("El archivo no tiene el formato de un respaldo de este inventario.");
     return;
   }
 
   const mensaje =
-    "Se importaran " + lista.length + " articulos.\n\n" +
+    "Se importaran " + lista.length + " articulos y " + listaVentas.length + " ventas.\n\n" +
     "Los que ya existan se reemplazaran con los del respaldo y los demas se conservan. Continuar?";
   if (!confirm(mensaje)) return;
 
-  await guardarVarios(lista.map(limpiarImportado));
+  await guardarTodo(lista.map(limpiarImportado), listaVentas.map(limpiarVenta));
   articulos = (await cargarArticulos()).map(normalizar);
+  ventas = await cargarVentas();
   dibujar();
-  alert("Respaldo importado: " + lista.length + " articulos.");
+  dibujarCaja();
+  alert("Respaldo importado: " + lista.length + " articulos y " + listaVentas.length + " ventas.");
 }
 
 botonExportar.addEventListener("click", exportarRespaldo);
@@ -573,12 +1005,13 @@ archivoRespaldo.addEventListener("change", async () => {
   if (archivo) await importarRespaldo(archivo);
 });
 
-// ===== 6. INICIO =====
+// ===== 8. INICIO =====
 async function iniciar() {
   mostrarUltimoRespaldo();
   llenarCategorias();
   await migrarDeLocalStorage();
   articulos = (await cargarArticulos()).map(normalizar);
+  ventas = await cargarVentas();
   dibujar();
 }
 iniciar();

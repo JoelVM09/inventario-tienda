@@ -27,6 +27,8 @@
   --chip-ambar-f: #fff0cf; --chip-ambar-t: #92400e;
   --chip-rojo-f: #fde0e0;  --chip-rojo-t: #991b1b;
   --chip-verde-f: #d9f4e3; --chip-verde-t: #166534;
+  --chip-morado-f: #ece3ff; --chip-morado-t: #4c1d95;
+  --chip-cian-f: #d3f2f7;  --chip-cian-t: #155e75;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -46,6 +48,8 @@
     --chip-ambar-f: #3a2a10; --chip-ambar-t: #f5c98a;
     --chip-rojo-f: #3c1a1d;  --chip-rojo-t: #fca5a5;
     --chip-verde-f: #11321f; --chip-verde-t: #86e0a8;
+    --chip-morado-f: #2a1f4d; --chip-morado-t: #cdb8ff;
+    --chip-cian-f: #0f3340;  --chip-cian-t: #8fdcec;
   }
 }
 
@@ -177,6 +181,8 @@ h1 { margin: 0; font-size: 1.25rem; }
 .chip-bajo { --chip-f: var(--chip-ambar-f); --chip-t: var(--chip-ambar-t); }
 .chip-agotado { --chip-f: var(--chip-rojo-f); --chip-t: var(--chip-rojo-t); }
 .chip-valor { --chip-f: var(--chip-verde-f); --chip-t: var(--chip-verde-t); }
+.chip-hoy { --chip-f: var(--chip-morado-f); --chip-t: var(--chip-morado-t); }
+.chip-mes { --chip-f: var(--chip-cian-f); --chip-t: var(--chip-cian-t); }
 .chip-num { font-size: 1.35rem; font-weight: 700; line-height: 1.2; }
 .chip-txt { font-size: .8rem; font-weight: 600; }
 button.chip[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--chip-t); }
@@ -351,7 +357,100 @@ label input, label select { font-weight: 400; }
 
 /* ===== Pantallas grandes ===== */
 @media (min-width: 640px) {
-  .resumen { grid-template-columns: repeat(4, 1fr); }
+  .resumen { grid-template-columns: repeat(3, 1fr); }
   .filtros { grid-template-columns: repeat(3, 1fr); }
   .filtros #orden { grid-column: auto; }
 }
+
+/* ===== Caja (ventas) ===== */
+.barra-botones { display: flex; align-items: center; gap: .5rem; }
+button.boton-caja { background: #fff; color: #1e40af; border-color: #fff; }
+.contador {
+  display: inline-block;
+  min-width: 1.4rem;
+  margin-left: .3rem;
+  padding: 0 .4rem;
+  border-radius: 99px;
+  background: #fbbf24;
+  color: #1e293b;
+  font-size: .8rem;
+  line-height: 1.4rem;
+  text-align: center;
+}
+.contador[hidden] { display: none; }
+
+.caja-lista { display: grid; gap: .5rem; margin-top: .6rem; }
+.caja-titulo { margin: 1.2rem 0 0; font-size: 1rem; }
+.nota { margin: .4rem 0 0; font-size: .8rem; color: var(--suave); }
+.compacto { padding: 1rem; }
+
+.fila-caja {
+  display: grid;
+  grid-template-columns: 44px 1fr auto;
+  align-items: center;
+  gap: .7rem;
+  padding: .55rem;
+  background: var(--papel);
+  border: 1px solid var(--linea);
+  border-radius: 12px;
+}
+.fila-caja.carrito { grid-template-columns: 1fr auto; }
+.fila-caja strong { display: block; overflow-wrap: anywhere; }
+.fila-caja small { color: var(--suave); }
+.fila-caja > button { min-height: 40px; padding: 0 .8rem; font-size: .9rem; }
+.miniatura-caja {
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  object-fit: cover;
+  background: var(--acento-suave);
+}
+
+.caja-pie {
+  position: sticky;
+  bottom: 0;
+  margin: 1rem -1.1rem -1.4rem;
+  padding: .8rem 1.1rem 1.1rem;
+  background: var(--papel);
+  border-top: 1px solid var(--linea);
+}
+.caja-total {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: .7rem;
+  font-weight: 600;
+}
+.caja-total strong { font-size: 1.6rem; }
+
+.aviso {
+  position: fixed;
+  left: 50%;
+  bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%);
+  z-index: 30;
+  max-width: 90vw;
+  padding: .7rem 1.1rem;
+  border-radius: 99px;
+  background: var(--tinta);
+  color: var(--papel);
+  font-weight: 600;
+  box-shadow: 0 6px 20px rgb(0 0 0 / .3);
+}
+.aviso[hidden] { display: none; }
+
+/* ===== Historial de ventas ===== */
+.historial-resumen { margin: .8rem 0 0; font-weight: 600; }
+.venta {
+  padding: .8rem;
+  background: var(--papel);
+  border: 1px solid var(--linea);
+  border-radius: 12px;
+}
+.venta.anulada { opacity: .7; }
+.venta.anulada strong { text-decoration: line-through; }
+.venta-cabecera { display: flex; justify-content: space-between; align-items: flex-start; gap: .6rem; }
+.venta-cabecera strong { display: block; font-size: 1.2rem; }
+.venta small { color: var(--suave); }
+.venta-items { margin: .5rem 0 .7rem; padding-left: 1.2rem; font-size: .9rem; }
+.venta > button { min-height: 40px; font-size: .9rem; }

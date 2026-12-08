@@ -11,9 +11,12 @@
   <header class="barra">
     <div class="barra-interior">
       <h1>VM Movil</h1>
+      <div class="barra-botones">
+      <button type="button" id="abrir-caja" class="boton-caja">Caja <span id="caja-contador" class="contador" hidden>0</span></button>
       <details class="menu-respaldo" id="menu-respaldo">
-        <summary>Respaldo</summary>
+        <summary>Menu</summary>
         <div class="menu-caja">
+          <button type="button" id="abrir-historial" class="secundario">Historial de ventas</button>
           <p id="ultimo-respaldo"></p>
           <button type="button" id="exportar" class="secundario">Exportar respaldo</button>
           <button type="button" id="importar" class="secundario">Importar respaldo</button>
@@ -21,6 +24,7 @@
           <input id="archivo-respaldo" type="file" accept=".json,application/json" hidden>
         </div>
       </details>
+      </div>
     </div>
   </header>
 
@@ -42,6 +46,14 @@
         <span class="chip-num" id="stat-valor">$0.00</span>
         <span class="chip-txt">Valor total</span>
       </div>
+      <button type="button" class="chip chip-hoy" id="chip-hoy">
+        <span class="chip-num" id="stat-ventas-hoy">$0.00</span>
+        <span class="chip-txt">Vendido hoy</span>
+      </button>
+      <button type="button" class="chip chip-mes" id="chip-mes">
+        <span class="chip-num" id="stat-ventas-mes">$0.00</span>
+        <span class="chip-txt">Vendido este mes</span>
+      </button>
     </section>
 
     <div class="buscar">
@@ -126,6 +138,51 @@
       </form>
     </div>
   </dialog>
+
+  <dialog id="dialogo-caja">
+    <div class="dialogo-contenido">
+      <div class="dialogo-cabecera">
+        <h2>Caja</h2>
+        <button type="button" id="cerrar-caja" class="icono" aria-label="Cerrar">&times;</button>
+      </div>
+
+      <input id="caja-buscar" type="search" placeholder="Buscar articulo para vender">
+      <div id="caja-resultados" class="caja-lista"></div>
+      <p id="caja-nota" class="nota" hidden></p>
+
+      <h3 class="caja-titulo">Carrito</h3>
+      <div id="caja-carrito" class="caja-lista"></div>
+      <p id="caja-vacio" class="vacio compacto">El carrito esta vacio. Agrega articulos de la lista de arriba.</p>
+
+      <div class="caja-pie">
+        <div class="caja-total"><span>Total</span><strong id="caja-total">$0.00</strong></div>
+        <div class="acciones-form">
+          <button type="button" id="caja-finalizar">Finalizar compra</button>
+          <button type="button" id="caja-vaciar" class="secundario">Vaciar carrito</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="dialogo-historial">
+    <div class="dialogo-contenido">
+      <div class="dialogo-cabecera">
+        <h2>Historial de ventas</h2>
+        <button type="button" id="cerrar-historial" class="icono" aria-label="Cerrar">&times;</button>
+      </div>
+
+      <select id="historial-periodo" aria-label="Periodo">
+        <option value="hoy">Hoy</option>
+        <option value="mes">Este mes</option>
+        <option value="todas">Todas</option>
+      </select>
+      <p id="historial-resumen" class="historial-resumen"></p>
+      <div id="historial-lista" class="caja-lista"></div>
+      <p id="historial-vacio" class="vacio compacto" hidden>No hay ventas en este periodo.</p>
+    </div>
+  </dialog>
+
+  <div id="aviso" class="aviso" role="status" hidden></div>
 
   <script src="app.js"></script>
 </body>

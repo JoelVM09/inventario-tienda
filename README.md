@@ -6,7 +6,9 @@ Programa de inventario sencillo que funciona directo en el navegador. No necesit
 
 - Guardar, editar y eliminar articulos (nombre, categoria, SKU opcional, cantidad, precio e imagen)
 - Estados automaticos: **Disponible**, **Stock bajo** (segun el minimo de cada articulo) y **Agotado** (cantidad 0)
-- Botones + y - para registrar ventas y entradas rapido
+- Caja: arma un carrito, finaliza la compra y el stock se resta solo; muestra lo vendido hoy y este mes
+- Historial de ventas, con opcion de anular una venta (las unidades vuelven al inventario)
+- Botones + y - para ajustar la cantidad rapido
 - Buscador, filtros por estado y categoria, y orden por nombre, cantidad o precio
 - Alerta cuando hay articulos con stock bajo o agotados
 - Valor total del inventario
