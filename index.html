@@ -4,6 +4,12 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#2563eb">
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" type="image/png" href="icon-192.png">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="VM Movil">
   <title>VM Movil</title>
   <link rel="stylesheet" href="style.css">
 </head>
@@ -17,6 +23,8 @@
         <summary>Menu</summary>
         <div class="menu-caja">
           <button type="button" id="abrir-historial" class="secundario">Historial de ventas</button>
+          <button type="button" id="instalar" class="secundario" hidden>Instalar app</button>
+          <p id="ayuda-ios" class="nota" hidden>Para instalarla en iPhone: toca Compartir y luego Agregar a pantalla de inicio.</p>
           <p id="ultimo-respaldo"></p>
           <button type="button" id="exportar" class="secundario">Exportar respaldo</button>
           <button type="button" id="importar" class="secundario">Importar respaldo</button>

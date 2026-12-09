@@ -1005,7 +1005,47 @@ archivoRespaldo.addEventListener("change", async () => {
   if (archivo) await importarRespaldo(archivo);
 });
 
-// ===== 8. INICIO =====
+// ===== 8. APP INSTALABLE (PWA) =====
+const botonInstalar = document.getElementById("instalar");
+const ayudaIos = document.getElementById("ayuda-ios");
+let eventoInstalar = null;
+
+// Es true cuando la app ya se abrio desde el icono instalado
+const yaInstalada =
+  (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) ||
+  navigator.standalone === true;
+
+// Chrome avisa cuando la app se puede instalar; guardamos el aviso para usarlo al tocar el boton
+window.addEventListener("beforeinstallprompt", (evento) => {
+  evento.preventDefault();
+  eventoInstalar = evento;
+  botonInstalar.hidden = false;
+});
+
+botonInstalar.addEventListener("click", async () => {
+  if (!eventoInstalar) return;
+  eventoInstalar.prompt();
+  await eventoInstalar.userChoice;
+  eventoInstalar = null;
+  botonInstalar.hidden = true;
+});
+
+window.addEventListener("appinstalled", () => {
+  botonInstalar.hidden = true;
+});
+
+// iPhone no tiene boton de instalar: se muestra el camino manual
+const esIos = /iphone|ipad|ipod/i.test(navigator.userAgent);
+ayudaIos.hidden = !(esIos && !yaInstalada);
+
+// Registra el service worker (permite abrir la app sin internet)
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("sw.js").catch(() => {});
+  });
+}
+
+// ===== 9. INICIO =====
 async function iniciar() {
   mostrarUltimoRespaldo();
   llenarCategorias();
