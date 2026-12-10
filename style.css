@@ -454,3 +454,40 @@ button.boton-caja { background: #fff; color: #1e40af; border-color: #fff; }
 .venta small { color: var(--suave); }
 .venta-items { margin: .5rem 0 .7rem; padding-left: 1.2rem; font-size: .9rem; }
 .venta > button { min-height: 40px; font-size: .9rem; }
+
+/* ===== Precio de compra y ganancias ===== */
+.existencia { font-size: .95rem; color: var(--suave); }
+.existencia strong { font-size: 1.15rem; color: var(--tinta); }
+.margen { margin: .2rem 0 0; font-size: .8rem; color: var(--suave); }
+.margen.perdida { color: var(--peligro-texto); }
+.chip-extra { font-size: .8rem; font-weight: 700; }
+
+.ganancias-lista { display: grid; gap: .5rem; margin-top: .8rem; }
+.ganancia-fila {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: .8rem;
+  padding: .8rem .9rem;
+  background: var(--papel);
+  border: 1px solid var(--linea);
+  border-radius: 12px;
+}
+.ganancia-fila span { display: flex; flex-direction: column; font-weight: 600; }
+.ganancia-fila small { font-size: .78rem; font-weight: 400; color: var(--suave); }
+.ganancia-fila strong { font-size: 1.3rem; white-space: nowrap; }
+.ganancia-neta { background: var(--chip-verde-f); border-color: transparent; color: var(--chip-verde-t); }
+.ganancia-neta small { color: var(--chip-verde-t); }
+.ganancia-neta.perdida { background: var(--chip-rojo-f); color: var(--chip-rojo-t); }
+.ganancia-neta.perdida small { color: var(--chip-rojo-t); }
+.aviso-nota {
+  margin: .6rem 0 0;
+  padding: .6rem .8rem;
+  border-left: 4px solid var(--aviso);
+  border-radius: 8px;
+  background: var(--chip-ambar-f);
+  color: var(--chip-ambar-t);
+  font-size: .85rem;
+}
+#gan-ver-ventas { width: 100%; margin-top: 1rem; }
+.venta-cabecera small { display: block; }

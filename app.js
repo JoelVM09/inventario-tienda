@@ -94,6 +94,52 @@ function formatoDinero(numero) {
   return numero.toLocaleString("es-DO", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
+// Igual, pero con el signo $ y soportando negativos: -50 -> "-$50.00"
+function formatoMoneda(numero) {
+  return (numero < 0 ? "-" : "") + "$" + formatoDinero(Math.abs(numero));
+}
+
+// La venta cae dentro del periodo? ("hoy", "mes" o "todas"; se usa la fecha local del dispositivo)
+function enPeriodo(venta, periodo) {
+  if (periodo === "todas") return true;
+  const f = new Date(venta.fecha);
+  const ahora = new Date();
+  if (periodo === "hoy") return f.toDateString() === ahora.toDateString();
+  return f.getFullYear() === ahora.getFullYear() && f.getMonth() === ahora.getMonth();
+}
+
+// Ganancia de una venta. Devuelve null si es de antes de guardar el precio de compra:
+// en ese caso no se puede calcular (y es mejor no inventar un numero)
+function gananciaDeVenta(v) {
+  if (!v.items.every((i) => typeof i.costo === "number")) return null;
+  const suma = v.items.reduce((s, i) => s + (i.precio - i.costo) * i.cantidad, 0);
+  return Math.round(suma * 100) / 100;
+}
+
+// Totales de las ventas vigentes (las anuladas no cuentan) de un periodo
+function resumenVentas(periodo) {
+  const r = { ventas: 0, unidades: 0, bruta: 0, costo: 0, ganancia: 0, brutaConCosto: 0, sinCosto: 0 };
+  for (const v of ventas) {
+    if (v.anulada || !enPeriodo(v, periodo)) continue;
+    r.ventas += 1;
+    r.unidades += v.items.reduce((s, i) => s + i.cantidad, 0);
+    r.bruta += v.total;
+
+    const g = gananciaDeVenta(v);
+    if (g === null) {
+      r.sinCosto += 1; // cuenta en la venta bruta, pero no en costo ni ganancia
+      continue;
+    }
+    r.ganancia += g;
+    r.costo += v.items.reduce((s, i) => s + i.costo * i.cantidad, 0);
+    r.brutaConCosto += v.total;
+  }
+  for (const campo of ["bruta", "costo", "ganancia", "brutaConCosto"]) {
+    r[campo] = Math.round(r[campo] * 100) / 100;
+  }
+  return r;
+}
+
 function calcularEstado(cantidad, minimo) {
   if (cantidad === 0) return "agotado";
   if (cantidad <= minimo) return "bajo";
@@ -107,7 +153,7 @@ function crearArticulo(datos) {
 // Los articulos guardados en etapas anteriores no tienen categoria, sku ni minimo.
 // Esta funcion les pone valores por defecto y recalcula el estado.
 function normalizar(a) {
-  const completo = { categoria: "", sku: "", minimo: 0, imagen: "", ...a };
+  const completo = { categoria: "", sku: "", minimo: 0, imagen: "", costo: 0, ...a };
   // Si la categoria esta vacia o ya no existe en la lista, pasa a "Otros"
   if (!CATEGORIAS.includes(completo.categoria)) completo.categoria = "Otros";
   completo.estado = calcularEstado(completo.cantidad, completo.minimo);
@@ -163,6 +209,8 @@ const chipBajo = document.getElementById("chip-bajo");
 const chipAgotado = document.getElementById("chip-agotado");
 const statVentasHoy = document.getElementById("stat-ventas-hoy");
 const statVentasMes = document.getElementById("stat-ventas-mes");
+const statGananciaHoy = document.getElementById("stat-ganancia-hoy");
+const statGananciaMes = document.getElementById("stat-ganancia-mes");
 const buscador = document.getElementById("buscador");
 const filtroEstado = document.getElementById("filtro-estado");
 const filtroCategoria = document.getElementById("filtro-categoria");
@@ -241,16 +289,18 @@ function crearTarjeta(a) {
   fila.append(etiqueta, precio);
   info.append(fila);
 
-  const menos = crearBoton("-", "secundario", () => cambiarCantidad(a, -1));
-  menos.disabled = a.cantidad === 0;
-  menos.setAttribute("aria-label", "Restar uno a " + a.nombre);
-  const mas = crearBoton("+", "secundario", () => cambiarCantidad(a, 1));
-  mas.setAttribute("aria-label", "Sumar uno a " + a.nombre);
-  const numero = document.createElement("span");
+  const gananciaUnidad = a.precio - a.costo;
+  const margen = document.createElement("p");
+  margen.className = "margen" + (gananciaUnidad < 0 ? " perdida" : "");
+  margen.textContent =
+    "Compra $" + formatoDinero(a.costo) + ", ganancia " + formatoMoneda(gananciaUnidad) + " por unidad";
+  info.append(margen);
+
+  const numero = document.createElement("strong");
   numero.textContent = a.cantidad;
-  const cantidad = document.createElement("div");
-  cantidad.className = "cantidad";
-  cantidad.append(menos, numero, mas);
+  const cantidad = document.createElement("span");
+  cantidad.className = "existencia";
+  cantidad.append("En inventario: ", numero);
 
   const acciones = document.createElement("div");
   acciones.className = "acciones";
@@ -287,17 +337,13 @@ function dibujar() {
   statAgotado.textContent = agotados;
   statValor.textContent = "$" + formatoDinero(valorTotal);
 
-  // Dinero vendido hoy y este mes (se compara con la fecha local del dispositivo)
-  const ahora = new Date();
-  const esDeHoy = (v) => new Date(v.fecha).toDateString() === ahora.toDateString();
-  const esDeEsteMes = (v) => {
-    const f = new Date(v.fecha);
-    return f.getFullYear() === ahora.getFullYear() && f.getMonth() === ahora.getMonth();
-  };
-  const sumar = (lista) => lista.reduce((suma, v) => suma + v.total, 0);
-  const vigentes = ventas.filter((v) => !v.anulada); // las ventas anuladas no suman
-  statVentasHoy.textContent = "$" + formatoDinero(sumar(vigentes.filter(esDeHoy)));
-  statVentasMes.textContent = "$" + formatoDinero(sumar(vigentes.filter(esDeEsteMes)));
+  // Venta bruta y ganancia de hoy y de este mes
+  const hoy = resumenVentas("hoy");
+  const mes = resumenVentas("mes");
+  statVentasHoy.textContent = "$" + formatoDinero(hoy.bruta);
+  statVentasMes.textContent = "$" + formatoDinero(mes.bruta);
+  statGananciaHoy.textContent = "Ganancia: " + formatoMoneda(hoy.ganancia);
+  statGananciaMes.textContent = "Ganancia: " + formatoMoneda(mes.ganancia);
   chipBajo.setAttribute("aria-pressed", String(filtroEstado.value === "bajo"));
   chipAgotado.setAttribute("aria-pressed", String(filtroEstado.value === "agotado"));
 }
@@ -324,6 +370,7 @@ function empezarEdicion(a) {
   document.getElementById("sku").value = a.sku;
   document.getElementById("cantidad").value = a.cantidad;
   document.getElementById("minimo").value = a.minimo;
+  document.getElementById("costo").value = a.costo;
   document.getElementById("precio").value = a.precio;
   campoImagen.value = "";
   mostrarVista();
@@ -346,16 +393,6 @@ async function borrar(a) {
   dibujar();
 }
 
-// Suma o resta unidades sin abrir el formulario (ventas y entradas rapidas)
-async function cambiarCantidad(a, cambio) {
-  a.cantidad = Math.max(0, a.cantidad + cambio);
-  a.estado = calcularEstado(a.cantidad, a.minimo);
-  // Si justo se esta editando este articulo, el formulario debe mostrar la cantidad nueva
-  if (editandoId === a.id) document.getElementById("cantidad").value = a.cantidad;
-  dibujar(); // primero se dibuja (respuesta inmediata) y luego se guarda
-  await guardarArticulo(a);
-}
-
 // Lee todos los campos del formulario y los devuelve como un objeto
 function leerFormulario() {
   const leer = (id) => document.getElementById(id).value.trim();
@@ -365,6 +402,7 @@ function leerFormulario() {
     sku: leer("sku"),
     cantidad: parseInt(leer("cantidad"), 10),
     minimo: parseInt(leer("minimo"), 10),
+    costo: parseFloat(leer("costo")),
     precio: parseFloat(leer("precio")),
     imagen: imagenActual,
   };
@@ -420,6 +458,11 @@ formulario.addEventListener("submit", async (evento) => {
     alert("Ya existe otro articulo con ese SKU.");
     return;
   }
+
+  // Aviso si se va a vender por menos de lo que costo
+  const aviso = "El precio de venta ($" + formatoDinero(datos.precio) + ") es menor que el de compra ($" +
+    formatoDinero(datos.costo) + "). Venderias con perdida. Guardar de todas formas?";
+  if (datos.precio < datos.costo && !confirm(aviso)) return;
 
   datos.estado = calcularEstado(datos.cantidad, datos.minimo);
 
@@ -624,7 +667,7 @@ async function finalizarCompra() {
     id: Date.now().toString(36),
     fecha: new Date().toISOString(),
     total: total,
-    items: lineas.map((l) => ({ id: l.a.id, nombre: l.a.nombre, cantidad: l.cantidad, precio: l.a.precio })),
+    items: lineas.map((l) => ({ id: l.a.id, nombre: l.a.nombre, cantidad: l.cantidad, precio: l.a.precio, costo: l.a.costo })),
   };
 
   // Copias con el stock ya restado (todavia no se toca la lista real)
@@ -684,6 +727,12 @@ function filaVenta(v) {
   fecha.textContent = formatoFecha(v.fecha);
   const datos = document.createElement("div");
   datos.append(total, fecha);
+  const g = gananciaDeVenta(v);
+  if (g !== null) {
+    const ganancia = document.createElement("small");
+    ganancia.textContent = "Ganancia: " + formatoMoneda(g);
+    datos.append(ganancia);
+  }
 
   const cabecera = document.createElement("div");
   cabecera.className = "venta-cabecera";
@@ -720,23 +769,14 @@ function filaVenta(v) {
 }
 
 function dibujarHistorial() {
-  const ahora = new Date();
-  const enPeriodo = (v) => {
-    const f = new Date(v.fecha);
-    if (historialPeriodo.value === "hoy") return f.toDateString() === ahora.toDateString();
-    if (historialPeriodo.value === "mes") {
-      return f.getFullYear() === ahora.getFullYear() && f.getMonth() === ahora.getMonth();
-    }
-    return true;
-  };
-
   // Mas recientes primero
-  const seleccion = ventas.filter(enPeriodo).sort((a, b) => Date.parse(b.fecha) - Date.parse(a.fecha));
+  const seleccion = ventas.filter((v) => enPeriodo(v, historialPeriodo.value)).sort((a, b) => Date.parse(b.fecha) - Date.parse(a.fecha));
   const vigentes = seleccion.filter((v) => !v.anulada);
   const anuladas = seleccion.length - vigentes.length;
   const suma = Math.round(vigentes.reduce((s, v) => s + v.total, 0) * 100) / 100;
 
   let texto = vigentes.length + (vigentes.length === 1 ? " venta" : " ventas") + ", $" + formatoDinero(suma);
+  texto += ", ganancia " + formatoMoneda(resumenVentas(historialPeriodo.value).ganancia);
   if (anuladas > 0) texto += " (" + anuladas + (anuladas === 1 ? " anulada no se cuenta)" : " anuladas no se cuentan)");
   if (seleccion.length > MAX_VENTAS_MOSTRADAS) texto += ". Mostrando las " + MAX_VENTAS_MOSTRADAS + " mas recientes.";
   historialResumen.textContent = texto;
@@ -793,15 +833,84 @@ async function anularVenta(v) {
 }
 
 document.getElementById("abrir-historial").addEventListener("click", () => abrirHistorial("hoy"));
-document.getElementById("chip-hoy").addEventListener("click", () => abrirHistorial("hoy"));
-document.getElementById("chip-mes").addEventListener("click", () => abrirHistorial("mes"));
+document.getElementById("chip-hoy").addEventListener("click", () => abrirGanancias("hoy"));
+document.getElementById("chip-mes").addEventListener("click", () => abrirGanancias("mes"));
 document.getElementById("cerrar-historial").addEventListener("click", () => dialogoHistorial.close());
 dialogoHistorial.addEventListener("click", (evento) => {
   if (evento.target === dialogoHistorial) dialogoHistorial.close();
 });
 historialPeriodo.addEventListener("change", dibujarHistorial);
 
-// ===== 7. RESPALDO: exportar e importar =====
+// ===== 7. GANANCIAS: venta bruta y ganancia neta =====
+const dialogoGanancias = document.getElementById("dialogo-ganancias");
+const gananciasPeriodo = document.getElementById("ganancias-periodo");
+const ganBruta = document.getElementById("gan-bruta");
+const ganCosto = document.getElementById("gan-costo");
+const ganNeta = document.getElementById("gan-neta");
+const ganFilaNeta = document.getElementById("gan-fila-neta");
+const ganDetalle = document.getElementById("gan-detalle");
+const ganAvisos = document.getElementById("gan-avisos");
+
+function crearAvisoNota(texto) {
+  const p = document.createElement("p");
+  p.className = "aviso-nota";
+  p.textContent = texto;
+  return p;
+}
+
+function dibujarGanancias() {
+  const r = resumenVentas(gananciasPeriodo.value);
+  ganBruta.textContent = formatoMoneda(r.bruta);
+  ganCosto.textContent = formatoMoneda(r.costo);
+  ganNeta.textContent = formatoMoneda(r.ganancia);
+  ganFilaNeta.classList.toggle("perdida", r.ganancia < 0);
+
+  // Margen = que parte de lo vendido quedo como ganancia
+  const partes = [
+    r.ventas + (r.ventas === 1 ? " venta" : " ventas"),
+    r.unidades + (r.unidades === 1 ? " unidad" : " unidades"),
+  ];
+  if (r.brutaConCosto > 0) {
+    partes.push("margen de ganancia " + Math.round((r.ganancia / r.brutaConCosto) * 1000) / 10 + "%");
+  }
+  ganDetalle.textContent = partes.join(", ");
+
+  // Avisos para que los numeros no engañen
+  ganAvisos.replaceChildren();
+  if (r.sinCosto > 0) {
+    ganAvisos.append(crearAvisoNota(
+      r.sinCosto + (r.sinCosto === 1 ? " venta es" : " ventas son") +
+      " de antes de registrar precios de compra. Cuentan en la venta bruta, pero no en el costo ni en la ganancia."
+    ));
+  }
+  const sinPrecioCompra = articulos.filter((a) => a.costo === 0).length;
+  if (sinPrecioCompra > 0) {
+    ganAvisos.append(crearAvisoNota(
+      sinPrecioCompra + (sinPrecioCompra === 1 ? " articulo tiene" : " articulos tienen") +
+      " el precio de compra en $0.00. Si falta registrarlo, la ganancia se ve mas alta de lo real."
+    ));
+  }
+}
+
+function abrirGanancias(periodo) {
+  gananciasPeriodo.value = periodo;
+  dibujarGanancias();
+  dialogoGanancias.showModal();
+}
+
+document.getElementById("abrir-ganancias").addEventListener("click", () => abrirGanancias("hoy"));
+document.getElementById("cerrar-ganancias").addEventListener("click", () => dialogoGanancias.close());
+dialogoGanancias.addEventListener("click", (evento) => {
+  if (evento.target === dialogoGanancias) dialogoGanancias.close();
+});
+gananciasPeriodo.addEventListener("change", dibujarGanancias);
+document.getElementById("gan-ver-ventas").addEventListener("click", () => {
+  const periodo = gananciasPeriodo.value;
+  dialogoGanancias.close();
+  abrirHistorial(periodo);
+});
+
+// ===== 8. RESPALDO: exportar e importar =====
 const CLAVE_RESPALDO = "inventario_ultimo_respaldo";
 const botonExportar = document.getElementById("exportar");
 const botonImportar = document.getElementById("importar");
@@ -878,10 +987,10 @@ function exportarCSV() {
     alert("No hay articulos para exportar.");
     return;
   }
-  const filas = [["Nombre", "Categoria", "SKU", "Cantidad", "Stock minimo", "Precio", "Estado", "Valor"]];
+  const filas = [["Nombre", "Categoria", "SKU", "Cantidad", "Stock minimo", "Precio de compra", "Precio de venta", "Estado", "Valor"]];
   for (const a of visibles) {
     const valor = Math.round(a.cantidad * a.precio * 100) / 100;
-    filas.push([a.nombre, a.categoria, a.sku, a.cantidad, a.minimo, a.precio, ETIQUETAS[a.estado], valor]);
+    filas.push([a.nombre, a.categoria, a.sku, a.cantidad, a.minimo, a.costo, a.precio, ETIQUETAS[a.estado], valor]);
   }
   const texto = filas.map((fila) => fila.map(celdaCSV).join(SEPARADOR_CSV)).join("\r\n");
   // El \uFEFF del inicio hace que Excel lea bien la letra ñ
@@ -898,6 +1007,7 @@ function esArticuloValido(a) {
     Number.isInteger(a.cantidad) && a.cantidad >= 0 &&
     typeof a.precio === "number" && a.precio >= 0 &&
     (a.minimo === undefined || (Number.isInteger(a.minimo) && a.minimo >= 0)) &&
+    (a.costo === undefined || (typeof a.costo === "number" && a.costo >= 0)) &&
     (a.imagen === undefined || a.imagen === "" ||
       (typeof a.imagen === "string" && a.imagen.startsWith("data:image/")))
   );
@@ -913,6 +1023,7 @@ function limpiarImportado(a) {
     sku: texto(a.sku),
     cantidad: a.cantidad,
     minimo: a.minimo || 0,
+    costo: a.costo || 0,
     precio: a.precio,
     imagen: a.imagen || "",
   });
@@ -936,7 +1047,8 @@ function esVentaValida(v) {
         typeof i === "object" &&
         typeof i.nombre === "string" &&
         Number.isInteger(i.cantidad) && i.cantidad > 0 &&
-        typeof i.precio === "number" && i.precio >= 0
+        typeof i.precio === "number" && i.precio >= 0 &&
+        (i.costo === undefined || (typeof i.costo === "number" && i.costo >= 0))
     )
   );
 }
@@ -947,7 +1059,11 @@ function limpiarVenta(v) {
     id: v.id,
     fecha: v.fecha,
     total: v.total,
-    items: v.items.map((i) => ({ id: texto(i.id), nombre: texto(i.nombre), cantidad: i.cantidad, precio: i.precio })),
+    items: v.items.map((i) => {
+      const item = { id: texto(i.id), nombre: texto(i.nombre), cantidad: i.cantidad, precio: i.precio };
+      if (typeof i.costo === "number") item.costo = i.costo; // las ventas viejas no lo tienen
+      return item;
+    }),
   };
   if (v.anulada === true) {
     limpia.anulada = true;
@@ -1005,7 +1121,7 @@ archivoRespaldo.addEventListener("change", async () => {
   if (archivo) await importarRespaldo(archivo);
 });
 
-// ===== 8. APP INSTALABLE (PWA) =====
+// ===== 9. APP INSTALABLE (PWA) =====
 const botonInstalar = document.getElementById("instalar");
 const ayudaIos = document.getElementById("ayuda-ios");
 let eventoInstalar = null;
@@ -1045,7 +1161,7 @@ if ("serviceWorker" in navigator) {
   });
 }
 
-// ===== 9. INICIO =====
+// ===== 10. INICIO =====
 async function iniciar() {
   mostrarUltimoRespaldo();
   llenarCategorias();
