@@ -28,7 +28,8 @@
           <p id="ayuda-ios" class="nota" hidden>Para instalarla en iPhone: toca Compartir y luego Agregar a pantalla de inicio.</p>
           <p id="ultimo-respaldo"></p>
           <button type="button" id="exportar" class="secundario">Exportar respaldo</button>
-          <button type="button" id="importar" class="secundario">Importar respaldo</button>
+          <button type="button" id="importar" class="secundario">Importar respaldo (combinar)</button>
+          <button type="button" id="restaurar" class="secundario peligro">Restaurar (reemplazar todo)</button>
           <button type="button" id="exportar-csv" class="secundario">Exportar lista (CSV)</button>
           <input id="archivo-respaldo" type="file" accept=".json,application/json" hidden>
         </div>
@@ -38,7 +39,7 @@
   </header>
 
   <main class="pagina">
-    <section class="resumen" aria-label="Resumen del inventario">
+    <section class="resumen conteos" aria-label="Resumen del inventario">
       <div class="chip">
         <span class="chip-num" id="stat-articulos">0</span>
         <span class="chip-txt">Articulos</span>
@@ -51,10 +52,26 @@
         <span class="chip-num" id="stat-agotado">0</span>
         <span class="chip-txt">Agotados</span>
       </button>
-      <div class="chip chip-valor">
-        <span class="chip-num" id="stat-valor">$0.00</span>
-        <span class="chip-txt">Valor total</span>
+    </section>
+
+    <section class="inventario" aria-label="Inventario actual">
+      <h2 class="inventario-titulo">Inventario actual</h2>
+      <div class="ganancia-fila">
+        <span>Invertido<small>Lo que te costo todo lo que tienes en stock</small></span>
+        <strong id="stat-invertido">$0.00</strong>
       </div>
+      <div class="ganancia-fila">
+        <span>Valor de venta<small>Lo que recibirias si vendes todo</small></span>
+        <strong id="stat-venta-inv">$0.00</strong>
+      </div>
+      <div class="ganancia-fila ganancia-neta" id="fila-ganancia-inv">
+        <span>Ganancia en inventario<small>Valor de venta menos invertido</small></span>
+        <strong id="stat-ganancia-inv">$0.00</strong>
+      </div>
+      <div id="inv-aviso"></div>
+    </section>
+
+    <section class="resumen resumen-ventas" aria-label="Ventas">
       <button type="button" class="chip chip-hoy" id="chip-hoy">
         <span class="chip-num" id="stat-ventas-hoy">$0.00</span>
         <span class="chip-txt">Vendido hoy</span>

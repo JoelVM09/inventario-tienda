@@ -139,7 +139,7 @@ h1 { margin: 0; font-size: 1.25rem; }
   right: 0;
   top: calc(100% + .4rem);
   z-index: 20;
-  width: min(270px, 80vw);
+  width: min(300px, 86vw);
   color: var(--tinta);
   display: grid;
   gap: .5rem;
@@ -357,7 +357,6 @@ label input, label select { font-weight: 400; }
 
 /* ===== Pantallas grandes ===== */
 @media (min-width: 640px) {
-  .resumen { grid-template-columns: repeat(3, 1fr); }
   .filtros { grid-template-columns: repeat(3, 1fr); }
   .filtros #orden { grid-column: auto; }
 }
@@ -491,3 +490,13 @@ button.boton-caja { background: #fff; color: #1e40af; border-color: #fff; }
 }
 #gan-ver-ventas { width: 100%; margin-top: 1rem; }
 .venta-cabecera small { display: block; }
+
+/* ===== Inventario actual ===== */
+.resumen.conteos { grid-template-columns: repeat(3, 1fr); }
+.resumen.resumen-ventas { grid-template-columns: repeat(2, 1fr); }
+.inventario { display: grid; gap: .5rem; margin: .8rem 0; }
+.inventario-titulo { margin: 0; font-size: .95rem; color: var(--suave); }
+.inventario .ganancia-fila { padding: .6rem .9rem; }
+.inventario .ganancia-fila strong { font-size: 1.15rem; }
+#inv-aviso:empty { display: none; }
+#inv-aviso .aviso-nota { margin: 0; }

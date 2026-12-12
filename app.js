@@ -43,11 +43,36 @@ async function guardarTodo(listaArticulos, listaVentas = []) {
   const bd = await abrirBD();
   return new Promise((resolver, rechazar) => {
     const transaccion = bd.transaction([TABLA, TABLA_VENTAS], "readwrite");
-    for (const a of listaArticulos) transaccion.objectStore(TABLA).put(a);
-    for (const v of listaVentas) transaccion.objectStore(TABLA_VENTAS).put(v);
     transaccion.oncomplete = () => resolver();
     transaccion.onerror = () => rechazar(transaccion.error);
-    transaccion.onabort = () => rechazar(transaccion.error);
+    transaccion.onabort = () => rechazar(transaccion.error || new Error("Transaccion cancelada"));
+    try {
+      for (const a of listaArticulos) transaccion.objectStore(TABLA).put(a);
+      for (const v of listaVentas) transaccion.objectStore(TABLA_VENTAS).put(v);
+    } catch {
+      transaccion.abort(); // un dato imposible de guardar cancela TODO, no solo una parte
+    }
+  });
+}
+
+// Borra TODO lo que hay y guarda lo nuevo, en una sola transaccion: si algo falla, no se borra nada
+async function reemplazarTodo(listaArticulos, listaVentas) {
+  const bd = await abrirBD();
+  return new Promise((resolver, rechazar) => {
+    const transaccion = bd.transaction([TABLA, TABLA_VENTAS], "readwrite");
+    transaccion.oncomplete = () => resolver();
+    transaccion.onerror = () => rechazar(transaccion.error);
+    transaccion.onabort = () => rechazar(transaccion.error || new Error("Transaccion cancelada"));
+    try {
+      const tablaArticulos = transaccion.objectStore(TABLA);
+      const tablaVentas = transaccion.objectStore(TABLA_VENTAS);
+      tablaArticulos.clear();
+      tablaVentas.clear();
+      for (const a of listaArticulos) tablaArticulos.put(a);
+      for (const v of listaVentas) tablaVentas.put(v);
+    } catch {
+      transaccion.abort(); // si algo falla, se cancela todo y lo que habia NO se borra
+    }
   });
 }
 
@@ -204,7 +229,11 @@ const dialogo = document.getElementById("dialogo-form");
 const statArticulos = document.getElementById("stat-articulos");
 const statBajo = document.getElementById("stat-bajo");
 const statAgotado = document.getElementById("stat-agotado");
-const statValor = document.getElementById("stat-valor");
+const statInvertido = document.getElementById("stat-invertido");
+const statVentaInv = document.getElementById("stat-venta-inv");
+const statGananciaInv = document.getElementById("stat-ganancia-inv");
+const filaGananciaInv = document.getElementById("fila-ganancia-inv");
+const invAviso = document.getElementById("inv-aviso");
 const chipBajo = document.getElementById("chip-bajo");
 const chipAgotado = document.getElementById("chip-agotado");
 const statVentasHoy = document.getElementById("stat-ventas-hoy");
@@ -331,11 +360,21 @@ function dibujar() {
   // Las cajitas de resumen usan TODOS los articulos, no solo los visibles
   const bajos = articulos.filter((a) => a.estado === "bajo").length;
   const agotados = articulos.filter((a) => a.estado === "agotado").length;
-  const valorTotal = articulos.reduce((suma, a) => suma + a.cantidad * a.precio, 0);
+  // Inventario actual: lo invertido (a precio de compra) y lo que valdria vendiendolo todo
+  const redondear = (n) => Math.round(n * 100) / 100;
+  const invertido = redondear(articulos.reduce((suma, a) => suma + a.cantidad * a.costo, 0));
+  const valorVenta = redondear(articulos.reduce((suma, a) => suma + a.cantidad * a.precio, 0));
+  const gananciaInventario = redondear(valorVenta - invertido);
   statArticulos.textContent = articulos.length;
   statBajo.textContent = bajos;
   statAgotado.textContent = agotados;
-  statValor.textContent = "$" + formatoDinero(valorTotal);
+  statInvertido.textContent = formatoMoneda(invertido);
+  statVentaInv.textContent = formatoMoneda(valorVenta);
+  statGananciaInv.textContent = formatoMoneda(gananciaInventario);
+  filaGananciaInv.classList.toggle("perdida", gananciaInventario < 0);
+  invAviso.replaceChildren();
+  const sinCompraInv = avisoSinPrecioCompra("Si falta registrarlo, lo invertido se ve menor al real y la ganancia mayor.");
+  if (sinCompraInv) invAviso.append(sinCompraInv);
 
   // Venta bruta y ganancia de hoy y de este mes
   const hoy = resumenVentas("hoy");
@@ -858,6 +897,15 @@ function crearAvisoNota(texto) {
   return p;
 }
 
+// Aviso (o null) para cuando hay articulos con el precio de compra en $0.00
+function avisoSinPrecioCompra(consecuencia) {
+  const n = articulos.filter((a) => a.costo === 0).length;
+  if (n === 0) return null;
+  return crearAvisoNota(
+    n + (n === 1 ? " articulo tiene" : " articulos tienen") + " el precio de compra en $0.00. " + consecuencia
+  );
+}
+
 function dibujarGanancias() {
   const r = resumenVentas(gananciasPeriodo.value);
   ganBruta.textContent = formatoMoneda(r.bruta);
@@ -883,13 +931,8 @@ function dibujarGanancias() {
       " de antes de registrar precios de compra. Cuentan en la venta bruta, pero no en el costo ni en la ganancia."
     ));
   }
-  const sinPrecioCompra = articulos.filter((a) => a.costo === 0).length;
-  if (sinPrecioCompra > 0) {
-    ganAvisos.append(crearAvisoNota(
-      sinPrecioCompra + (sinPrecioCompra === 1 ? " articulo tiene" : " articulos tienen") +
-      " el precio de compra en $0.00. Si falta registrarlo, la ganancia se ve mas alta de lo real."
-    ));
-  }
+  const sinCompra = avisoSinPrecioCompra("Si falta registrarlo, la ganancia se ve mas alta de lo real.");
+  if (sinCompra) ganAvisos.append(sinCompra);
 }
 
 function abrirGanancias(periodo) {
@@ -914,6 +957,7 @@ document.getElementById("gan-ver-ventas").addEventListener("click", () => {
 const CLAVE_RESPALDO = "inventario_ultimo_respaldo";
 const botonExportar = document.getElementById("exportar");
 const botonImportar = document.getElementById("importar");
+const botonRestaurar = document.getElementById("restaurar");
 const archivoRespaldo = document.getElementById("archivo-respaldo");
 const textoRespaldo = document.getElementById("ultimo-respaldo");
 const menuRespaldo = document.getElementById("menu-respaldo");
@@ -953,7 +997,8 @@ function mostrarUltimoRespaldo() {
   menuRespaldo.classList.toggle("pendiente", pendiente); // punto de aviso en el boton
 }
 
-function exportarRespaldo() {
+// Descarga todo (articulos y ventas) en un archivo. El prefijo es el comienzo del nombre del archivo.
+function descargarRespaldo(prefijo) {
   const datos = {
     app: "inventario",
     version: 2,
@@ -961,12 +1006,11 @@ function exportarRespaldo() {
     articulos: articulos,
     ventas: ventas,
   };
-  descargarArchivo(
-    JSON.stringify(datos, null, 2),
-    "respaldo-inventario-" + fechaLocal() + ".json",
-    "application/json"
-  );
+  descargarArchivo(JSON.stringify(datos, null, 2), prefijo + fechaLocal() + ".json", "application/json");
+}
 
+function exportarRespaldo() {
+  descargarRespaldo("respaldo-inventario-");
   localStorage.setItem(CLAVE_RESPALDO, String(Date.now()));
   mostrarUltimoRespaldo();
 }
@@ -1072,13 +1116,14 @@ function limpiarVenta(v) {
   return limpia;
 }
 
-async function importarRespaldo(archivo) {
+// Lee y revisa un archivo de respaldo. Devuelve { articulos, ventas } ya limpios, o null si no sirve.
+async function leerRespaldo(archivo) {
   let datos;
   try {
     datos = JSON.parse(await archivo.text());
   } catch {
     alert("El archivo no es un respaldo valido.");
-    return;
+    return null;
   }
 
   const lista = datos && datos.articulos;
@@ -1088,20 +1133,59 @@ async function importarRespaldo(archivo) {
     !Array.isArray(listaVentas) || !listaVentas.every(esVentaValida)
   ) {
     alert("El archivo no tiene el formato de un respaldo de este inventario.");
-    return;
+    return null;
   }
+  return { articulos: lista.map(limpiarImportado), ventas: listaVentas.map(limpiarVenta) };
+}
 
-  const mensaje =
-    "Se importaran " + lista.length + " articulos y " + listaVentas.length + " ventas.\n\n" +
-    "Los que ya existan se reemplazaran con los del respaldo y los demas se conservan. Continuar?";
-  if (!confirm(mensaje)) return;
-
-  await guardarTodo(lista.map(limpiarImportado), listaVentas.map(limpiarVenta));
+// Despues de guardar, se vuelve a leer todo de la base y se redibuja
+async function recargarTodo() {
   articulos = (await cargarArticulos()).map(normalizar);
   ventas = await cargarVentas();
   dibujar();
-  dibujarCaja();
-  alert("Respaldo importado: " + lista.length + " articulos y " + listaVentas.length + " ventas.");
+  dibujarCaja(); // tambien limpia del carrito lo que ya no exista
+}
+
+// COMBINAR: suma lo del respaldo a lo que ya hay (si un articulo ya existe, se actualiza)
+async function importarRespaldo(archivo) {
+  const respaldo = await leerRespaldo(archivo);
+  if (!respaldo) return;
+
+  const mensaje =
+    "Se importaran " + respaldo.articulos.length + " articulos y " + respaldo.ventas.length + " ventas.\n\n" +
+    "Los que ya existan se reemplazaran con los del respaldo y los demas se conservan.\n\n" +
+    "Si quieres que la app quede exactamente igual al respaldo, usa Restaurar (reemplazar todo). Continuar?";
+  if (!confirm(mensaje)) return;
+
+  await guardarTodo(respaldo.articulos, respaldo.ventas);
+  await recargarTodo();
+  alert("Respaldo importado: " + respaldo.articulos.length + " articulos y " + respaldo.ventas.length + " ventas.");
+}
+
+// REEMPLAZAR: borra lo que hay y deja la app exactamente igual al respaldo
+async function restaurarRespaldo(archivo) {
+  const respaldo = await leerRespaldo(archivo);
+  if (!respaldo) return;
+
+  const hayDatos = articulos.length > 0 || ventas.length > 0;
+  const mensaje =
+    "RESTAURAR Y REEMPLAZAR TODO\n\n" +
+    "Se borrara lo que hay ahora (" + articulos.length + " articulos y " + ventas.length + " ventas) y quedara " +
+    "exactamente lo del respaldo (" + respaldo.articulos.length + " articulos y " + respaldo.ventas.length + " ventas).\n\n" +
+    (hayDatos ? "Antes de borrar se descargara una copia de lo que tienes ahora, por seguridad.\n\n" : "") +
+    "Continuar?";
+  if (!confirm(mensaje)) return;
+
+  if (hayDatos) descargarRespaldo("respaldo-antes-de-restaurar-"); // red de seguridad
+
+  try {
+    await reemplazarTodo(respaldo.articulos, respaldo.ventas);
+  } catch {
+    alert("No se pudo restaurar. No se hizo ningun cambio.");
+    return;
+  }
+  await recargarTodo();
+  alert("Respaldo restaurado: " + respaldo.articulos.length + " articulos y " + respaldo.ventas.length + " ventas.");
 }
 
 botonExportar.addEventListener("click", exportarRespaldo);
@@ -1114,11 +1198,22 @@ menuRespaldo.addEventListener("click", (evento) => {
 document.addEventListener("click", (evento) => {
   if (!menuRespaldo.contains(evento.target)) menuRespaldo.open = false;
 });
-botonImportar.addEventListener("click", () => archivoRespaldo.click());
+// Un mismo selector de archivos sirve para las dos opciones; se recuerda cual se eligio
+let modoImportacion = "combinar";
+botonImportar.addEventListener("click", () => {
+  modoImportacion = "combinar";
+  archivoRespaldo.click();
+});
+botonRestaurar.addEventListener("click", () => {
+  modoImportacion = "reemplazar";
+  archivoRespaldo.click();
+});
 archivoRespaldo.addEventListener("change", async () => {
   const archivo = archivoRespaldo.files[0];
   archivoRespaldo.value = ""; // permite elegir el mismo archivo otra vez
-  if (archivo) await importarRespaldo(archivo);
+  if (!archivo) return;
+  if (modoImportacion === "reemplazar") await restaurarRespaldo(archivo);
+  else await importarRespaldo(archivo);
 });
 
 // ===== 9. APP INSTALABLE (PWA) =====
