@@ -538,6 +538,12 @@ const botonVaciar = document.getElementById("caja-vaciar");
 const contadorCaja = document.getElementById("caja-contador");
 const aviso = document.getElementById("aviso");
 const MAX_RESULTADOS = 8;
+const vistaProductos = document.getElementById("vista-productos");
+const vistaCarrito = document.getElementById("vista-carrito");
+const tabProductos = document.getElementById("tab-productos");
+const tabCarrito = document.getElementById("tab-carrito");
+const tabCarritoNum = document.getElementById("tab-carrito-num");
+const botonIrCarrito = document.getElementById("ir-carrito");
 
 // Mensaje corto que aparece unos segundos y se va solo
 let temporizadorAviso = null;
@@ -706,12 +712,28 @@ function dibujarCaja() {
   const unidades = carrito.reduce((suma, l) => suma + l.cantidad, 0);
   contadorCaja.textContent = unidades;
   contadorCaja.hidden = unidades === 0;
+
+  // Lo mismo en la pestaña Carrito y en el boton de abajo de Productos
+  tabCarritoNum.textContent = unidades;
+  botonIrCarrito.textContent = "Ver carrito: $" + formatoDinero(totalCarrito());
+  botonIrCarrito.disabled = carrito.length === 0;
+}
+
+// La Caja tiene dos vistas y solo se ve una: "productos" o "carrito"
+function mostrarVistaCaja(cual) {
+  const enCarrito = cual === "carrito";
+  vistaProductos.hidden = enCarrito;
+  vistaCarrito.hidden = !enCarrito;
+  tabProductos.setAttribute("aria-pressed", String(!enCarrito));
+  tabCarrito.setAttribute("aria-pressed", String(enCarrito));
+  dialogoCaja.scrollTop = 0; // cada vista empieza desde arriba
 }
 
 function abrirCaja() {
   cajaBuscar.value = "";
   dibujarCaja();
   dialogoCaja.showModal();
+  mostrarVistaCaja("productos"); // siempre abre en Productos
 }
 
 // Cambia en la lista de memoria los articulos que se acaban de guardar en la base
@@ -798,6 +820,9 @@ dialogoCaja.addEventListener("click", (evento) => {
   if (evento.target === dialogoCaja) dialogoCaja.close();
 });
 cajaBuscar.addEventListener("input", dibujarCaja);
+tabProductos.addEventListener("click", () => mostrarVistaCaja("productos"));
+tabCarrito.addEventListener("click", () => mostrarVistaCaja("carrito"));
+botonIrCarrito.addEventListener("click", () => mostrarVistaCaja("carrito"));
 botonFinalizar.addEventListener("click", finalizarCompra);
 botonVaciar.addEventListener("click", () => {
   carrito = [];
