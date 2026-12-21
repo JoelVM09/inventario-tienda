@@ -394,6 +394,8 @@ button.boton-caja { background: #fff; color: #1e40af; border-color: #fff; }
   border-radius: 12px;
 }
 .fila-caja.carrito { grid-template-columns: 1fr auto; }
+.rebaja { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 5rem; gap: .5rem; }
+.vendedor-fila { display: grid; grid-template-columns: 1fr auto auto; gap: .5rem; margin-bottom: .7rem; }
 .fila-caja strong { display: block; overflow-wrap: anywhere; }
 .fila-caja small { color: var(--suave); }
 .fila-caja > button { min-height: 40px; padding: 0 .8rem; font-size: .9rem; }
@@ -500,3 +502,53 @@ button.boton-caja { background: #fff; color: #1e40af; border-color: #fff; }
 .inventario .ganancia-fila strong { font-size: 1.15rem; }
 #inv-aviso:empty { display: none; }
 #inv-aviso .aviso-nota { margin: 0; }
+/* ===== Factura e impresion ===== */
+#caja-cliente { margin-bottom: .5rem; }
+/* La hoja siempre es blanca, como el papel (tambien en modo oscuro) */
+#factura-hoja, #impresion > div {
+  margin-bottom: 1rem;
+  padding: 1rem;
+  background: #fff;
+  color: #172033;
+  border: 1px solid #d3ddf1;
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact; /* que los colores salgan al imprimir */
+}
+:is(#factura-hoja, #impresion) :is(p, h3) { margin: .2rem 0; }
+:is(#factura-hoja, #impresion) header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: .8rem;
+  margin-bottom: .8rem;
+  padding-bottom: .8rem;
+  border-bottom: 3px solid #2563eb;
+}
+:is(#factura-hoja, #impresion) header div:last-child { text-align: right; font-size: .85rem; }
+:is(#factura-hoja, #impresion) img { width: 48px; height: 48px; }
+:is(#factura-hoja, #impresion) table { width: 100%; margin: .8rem 0; border-collapse: collapse; font-size: .85rem; }
+:is(#factura-hoja, #impresion) :is(th, td) { padding: .4rem .25rem; text-align: left; border-bottom: 1px solid #d3ddf1; }
+:is(#factura-hoja, #impresion) th { background: #e8effe; color: #1e3a8a; }
+:is(#factura-hoja, #impresion) :is(th, td):nth-child(n+3) { text-align: right; }
+.factura-suma { text-align: right; }
+.factura-total {
+  margin-top: .5rem !important;
+  padding: .5rem .8rem;
+  background: #2563eb;
+  color: #fff;
+  border-radius: 8px;
+  text-align: right;
+  font-size: 1.3rem;
+  font-weight: 700;
+}
+.factura-anulada { text-align: center; font-weight: 700; color: #b91c1c; border: 2px solid #b91c1c; }
+.factura-gracias { margin-top: .8rem !important; text-align: center; color: #5b6b82; }
+#factura-imprimir { width: 100%; }
+#impresion { display: none; }
+@media print {
+  body, body:has(dialog[open]) { overflow: visible; background: #fff; color: #000; }
+  body > * { display: none !important; }
+  body > #impresion { display: block !important; }
+}

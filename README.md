@@ -7,6 +7,10 @@ Programa de inventario sencillo que funciona directo en el navegador. No necesit
 - Guardar, editar y eliminar articulos (nombre, categoria, SKU opcional, cantidad, precio e imagen)
 - Estados automaticos: **Disponible**, **Stock bajo** (segun el minimo de cada articulo) y **Agotado** (cantidad 0)
 - Caja: arma un carrito, finaliza la compra y el stock se resta solo; muestra lo vendido hoy y este mes
+- Rebajas al vender (monto o porcentaje por unidad), con autorizacion si queda debajo del costo
+- Vendedores: cada venta guarda quien vendio
+- Comisiones: 40% de la ganancia, por vendedor y por mes, pendiente o pagada
+- Factura con numero consecutivo y cliente, para imprimir o guardar en PDF
 - Historial de ventas, con opcion de anular una venta (las unidades vuelven al inventario)
 - Precio de compra y de venta: muestra la venta bruta y la ganancia neta (hoy, este mes o todas)
 - Buscador, filtros por estado y categoria, y orden por nombre, cantidad o precio

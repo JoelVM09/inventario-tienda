@@ -23,6 +23,7 @@
         <summary>Menu</summary>
         <div class="menu-caja">
           <button type="button" id="abrir-ganancias" class="secundario">Ganancias</button>
+          <button type="button" id="abrir-comisiones" class="secundario">Comisiones</button>
           <button type="button" id="abrir-historial" class="secundario">Historial de ventas</button>
           <button type="button" id="instalar" class="secundario" hidden>Instalar app</button>
           <p id="ayuda-ios" class="nota" hidden>Para instalarla en iPhone: toca Compartir y luego Agregar a pantalla de inicio.</p>
@@ -187,6 +188,12 @@
       <p id="caja-vacio" class="vacio compacto">El carrito esta vacio. Agrega articulos de la lista de arriba.</p>
 
       <div class="caja-pie">
+        <input id="caja-cliente" type="text" maxlength="60" placeholder="Cliente (opcional)" aria-label="Cliente">
+        <div class="vendedor-fila">
+          <select id="caja-vendedor" aria-label="Vendedor"></select>
+          <button type="button" id="vendedor-nuevo" class="secundario">Agregar</button>
+          <button type="button" id="vendedor-quitar" class="secundario">Quitar</button>
+        </div>
         <div class="caja-total"><span>Total</span><strong id="caja-total">$0.00</strong></div>
         <div class="acciones-form">
           <button type="button" id="caja-finalizar">Finalizar compra</button>
@@ -246,6 +253,32 @@
       <p id="historial-vacio" class="vacio compacto" hidden>No hay ventas en este periodo.</p>
     </div>
   </dialog>
+
+  <dialog id="dialogo-comisiones">
+    <div class="dialogo-contenido">
+      <div class="dialogo-cabecera">
+        <h2>Comisiones</h2>
+        <button type="button" id="cerrar-comisiones" class="icono" aria-label="Cerrar">&times;</button>
+      </div>
+      <div class="fila-2">
+        <input id="com-mes" type="month" aria-label="Mes">
+        <select id="com-vendedor" aria-label="Vendedor"></select>
+      </div>
+      <div id="com-lista" class="caja-lista"></div>
+    </div>
+  </dialog>
+
+  <dialog id="dialogo-factura">
+    <div class="dialogo-contenido">
+      <div class="dialogo-cabecera">
+        <h2>Factura</h2>
+        <button type="button" id="cerrar-factura" class="icono" aria-label="Cerrar">&times;</button>
+      </div>
+      <div id="factura-hoja"></div>
+      <button type="button" id="factura-imprimir">Imprimir o guardar PDF</button>
+    </div>
+  </dialog>
+  <div id="impresion"></div>
 
   <div id="aviso" class="aviso" role="status" hidden></div>
 
