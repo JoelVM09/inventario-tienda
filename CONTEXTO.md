@@ -91,3 +91,9 @@ Con scripts de Node usando `jsdom` y `fake-indexeddb` (simulan el navegador y la
 - Si cambia la estructura de los datos: normalizar en `normalizar()`, validar en el respaldo, subir la version de la base solo si se agregan tablas, y probar con datos viejos.
 - Si se agregan archivos que deban funcionar sin conexion, incluirlos en `BASICOS` de `sw.js`.
 - Actualizar `README.md` y este archivo cuando cambie algo importante.
+## Piezas y fiados
+
+- Pestañas Telefonos / Piezas (`inventario_activo` en localStorage; la pagina se recarga). Bases separadas: `inventario_bd` y `piezas_bd`. Vendedores compartidos.
+- Comision: 40% telefonos, 50% piezas. Categorias de piezas editables (`piezas_categorias`).
+- Fiado: venta con `fiado`, `abonos[{fecha,monto}]`, `fechaPagado`. La comision cuenta al terminar de pagar.
+- Cada pestaña tiene su propio respaldo (campo `inventario`).

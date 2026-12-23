@@ -54,3 +54,8 @@ No subas tus archivos de respaldo a un repositorio publico: contienen tu inventa
 | `manifest.json` | Datos de la app instalable (nombre, colores, iconos) |
 | `sw.js`      | Service worker: permite abrir la app sin internet |
 | `icon-*.png`, `apple-touch-icon.png` | Iconos de la app |
+## Piezas y fiados
+
+- Inventario de piezas aparte, en su propia pestaña, con categorias propias y comision del 50%
+- Ventas fiadas, abonos y lista de pagos pendientes
+- Cada pestaña se respalda por separado

@@ -1,5 +1,9 @@
 // ===== 1. ALMACEN: IndexedDB (unico lugar que sabe donde se guardan los datos) =====
-const NOMBRE_BD = "inventario_bd";
+// Que inventario se ve: telefonos o piezas. Cada uno usa SU PROPIA base de datos
+const ES_PIEZAS = localStorage.getItem("inventario_activo") === "piezas";
+const INVENTARIO = ES_PIEZAS ? "piezas" : "telefonos";
+const CLAVE_CATEGORIAS = "piezas_categorias";
+const NOMBRE_BD = ES_PIEZAS ? "piezas_bd" : "inventario_bd";
 const TABLA = "articulos";
 const TABLA_VENTAS = "ventas";
 
@@ -93,15 +97,28 @@ async function migrarDeLocalStorage() {
 // Lista fija de categorias. Para agregar, quitar o renombrar una, edita esta lista y listo.
 const CATEGORIAS = [
   "Celulares",
-  "Fundas y protectores",
+  "Cover",
+  "protectores",
   "Cargadores",
+  "Cabezas",
   "Cables",
   "Audifonos",
-  "Baterias",
   "Pantallas y repuestos",
   "Herramientas",
   "Otros",
 ];
+
+// En Piezas la lista es otra y el usuario puede agregar categorias
+if (ES_PIEZAS) {
+  let guardadas = [];
+  try { guardadas = JSON.parse(localStorage.getItem(CLAVE_CATEGORIAS)) || []; } catch {}
+  CATEGORIAS.splice(0, CATEGORIAS.length, ...new Set(["Pantallas", "Botones", "Flex", "Baterias", "Otros", ...guardadas]));
+}
+function sumarCategoria(nombre) {
+  if (CATEGORIAS.includes(nombre)) return;
+  CATEGORIAS.push(nombre);
+  localStorage.setItem(CLAVE_CATEGORIAS, JSON.stringify(CATEGORIAS));
+}
 
 const ETIQUETAS = { disponible: "Disponible", bajo: "Stock bajo", agotado: "Agotado" };
 
@@ -186,6 +203,7 @@ function crearArticulo(datos) {
 function normalizar(a) {
   const completo = { categoria: "", sku: "", minimo: 0, imagen: "", costo: 0, ...a };
   // Si la categoria esta vacia o ya no existe en la lista, pasa a "Otros"
+  if (ES_PIEZAS && completo.categoria) sumarCategoria(completo.categoria);
   if (!CATEGORIAS.includes(completo.categoria)) completo.categoria = "Otros";
   completo.estado = calcularEstado(completo.cantidad, completo.minimo);
   return completo;
@@ -276,6 +294,8 @@ function articulosFiltrados() {
 
 // Llena las dos listas desplegables (formulario y filtro) con CATEGORIAS. Se ejecuta una vez al iniciar.
 function llenarCategorias() {
+  campoCategoria.length = 1; // deja solo la primera opcion y vuelve a llenar
+  filtroCategoria.length = 1;
   for (const c of CATEGORIAS) {
     campoCategoria.append(new Option(c, c));
     filtroCategoria.append(new Option(c, c));
@@ -389,6 +409,7 @@ function dibujar() {
   statVentasMes.textContent = "$" + formatoDinero(mes.bruta);
   statGananciaHoy.textContent = "Ganancia: " + formatoMoneda(hoy.ganancia);
   statGananciaMes.textContent = "Ganancia: " + formatoMoneda(mes.ganancia);
+  document.getElementById("pen-boton-total").textContent = "$" + formatoDinero(totalPorCobrar());
   chipBajo.setAttribute("aria-pressed", String(filtroEstado.value === "bajo"));
   chipAgotado.setAttribute("aria-pressed", String(filtroEstado.value === "agotado"));
 }
@@ -765,8 +786,12 @@ async function finalizarCompra() {
     conPerdida.map((l) => l.a.nombre).join(", ") + ". Autorizar de todas formas?")) return;
 
   const total = totalCarrito();
+  const abono = Math.round((parseFloat(campoAbono.value) || 0) * 100) / 100;
+  const fiado = campoFiado.checked && abono < total;
+  if (fiado && !document.getElementById("caja-cliente").value.trim()) return alert("Escribe el nombre del cliente para fiar.");
+  if (fiado && abono < 0) return alert("El abono no puede ser negativo.");
   const unidades = lineas.reduce((suma, l) => suma + l.cantidad, 0);
-  if (!confirm("Cobrar $" + formatoDinero(total) + " por " + unidades + (unidades === 1 ? " unidad?" : " unidades?"))) return;
+  if (!confirm((fiado ? "FIADO, debe $" + formatoDinero(total - abono) + ". Total $" : "Cobrar $") + formatoDinero(total) + " por " + unidades + (unidades === 1 ? " unidad?" : " unidades?"))) return;
 
   // La venta guarda el precio de ESE momento, aunque despues cambies el precio del articulo
   const venta = {
@@ -789,6 +814,11 @@ async function finalizarCompra() {
     }),
   };
 
+  if (fiado) {
+    venta.fiado = true;
+    venta.abonos = abono > 0 ? [{ fecha: venta.fecha, monto: abono }] : [];
+  }
+
   // Copias con el stock ya restado (todavia no se toca la lista real)
   const actualizados = lineas.map(({ a, cantidad }) => {
     const nueva = a.cantidad - cantidad;
@@ -806,6 +836,9 @@ async function finalizarCompra() {
   reemplazarArticulos(actualizados);
   ventas.push(venta);
   carrito = [];
+  campoFiado.checked = false;
+  campoAbono.value = "";
+  campoAbono.hidden = true;
   document.getElementById("caja-cliente").value = "";
   dibujar();
   dibujarCaja();
@@ -885,7 +918,7 @@ function siguienteNumero() {
   return ventas.reduce((mayor, v) => Math.max(mayor, v.numero || 0), 0) + 1;
 }
 
-const numeroFactura = (n) => String(n).padStart(6, "0"); // 7 -> "000007"
+const numeroFactura = (n) => (ES_PIEZAS ? "P-" : "") + String(n).padStart(6, "0"); // 7 -> "000007"
 
 function abrirFactura(v) {
   const agregar = (etiqueta, texto, padre = facturaHoja) => {
@@ -933,6 +966,7 @@ function abrirFactura(v) {
     agregar("p", "Rebaja: -$" + formatoDinero(rebajas)).className = "factura-suma";
   }
   agregar("p", "Total: $" + formatoDinero(v.total)).className = "factura-total";
+  if (v.fiado) agregar("p", "Abonado: $" + formatoDinero(v.total - saldo(v)) + ". Debe: $" + formatoDinero(saldo(v))).className = "factura-suma";
   agregar("p", "Gracias por su compra").className = "factura-gracias";
   dialogoFactura.showModal();
 }
@@ -1042,6 +1076,7 @@ function abrirHistorial(periodo) {
 async function anularVenta(v) {
   if (v.anulada) return;
   const mensaje = "Anular la venta de $" + formatoDinero(v.total) + "?\n\nLas unidades se devolveran al inventario." +
+    (v.abonos && v.abonos.length ? " OJO: devuelve al cliente lo que abono." : "") +
     (v.comisionPagada ? " OJO: la comision de esta venta ya se marco como pagada." : "");
   if (!confirm(mensaje)) return;
 
@@ -1163,7 +1198,7 @@ document.getElementById("gan-ver-ventas").addEventListener("click", () => {
 });
 
 // ----- Comisiones: un porcentaje de la ganancia, por vendedor y por mes -----
-const COMISION_PCT = 40; // cambia este numero para las ventas NUEVAS
+const COMISION_PCT = ES_PIEZAS ? 50 : 40; // cambia este numero para las ventas NUEVAS
 const dialogoComisiones = document.getElementById("dialogo-comisiones");
 const comMes = document.getElementById("com-mes");
 const comVendedor = document.getElementById("com-vendedor");
@@ -1173,7 +1208,7 @@ const comLista = document.getElementById("com-lista");
 function lineasComision(mes) {
   const lineas = [];
   for (const v of ventas) {
-    if (v.anulada || typeof v.comisionPct !== "number" || fechaLocal(v.fecha).slice(0, 7) !== mes) continue;
+    if (v.anulada || typeof v.comisionPct !== "number" || (v.fiado && !v.fechaPagado) || fechaLocal(v.fechaPagado || v.fecha).slice(0, 7) !== mes) continue;
     for (const i of v.items) {
       if (typeof i.costo !== "number") continue;
       const ganancia = Math.round((i.precio - i.costo) * i.cantidad * 100) / 100;
@@ -1250,7 +1285,7 @@ comMes.addEventListener("change", dibujarComisiones);
 comVendedor.addEventListener("change", dibujarComisiones);
 
 // ===== 8. RESPALDO: exportar e importar =====
-const CLAVE_RESPALDO = "inventario_ultimo_respaldo";
+const CLAVE_RESPALDO = "inventario_ultimo_respaldo" + (ES_PIEZAS ? "_piezas" : "");
 const botonExportar = document.getElementById("exportar");
 const botonImportar = document.getElementById("importar");
 const botonRestaurar = document.getElementById("restaurar");
@@ -1298,13 +1333,15 @@ function mostrarUltimoRespaldo() {
 function descargarRespaldo(prefijo) {
   const datos = {
     app: "inventario",
+    inventario: INVENTARIO,
+    categorias: ES_PIEZAS ? CATEGORIAS : undefined,
     version: 2,
     fecha: new Date().toISOString(),
     articulos: articulos,
     ventas: ventas,
     vendedores: leerVendedores(),
   };
-  descargarArchivo(JSON.stringify(datos, null, 2), prefijo + fechaLocal() + ".json", "application/json");
+  descargarArchivo(JSON.stringify(datos, null, 2), prefijo + INVENTARIO + "-" + fechaLocal() + ".json", "application/json");
 }
 
 function exportarRespaldo() {
@@ -1387,6 +1424,10 @@ function esVentaValida(v) {
     (v.anulada === undefined || typeof v.anulada === "boolean") &&
     (v.fechaAnulacion === undefined ||
       (typeof v.fechaAnulacion === "string" && !Number.isNaN(Date.parse(v.fechaAnulacion)))) &&
+    (v.fiado === undefined || typeof v.fiado === "boolean") &&
+    (v.fechaPagado === undefined || !Number.isNaN(Date.parse(v.fechaPagado))) &&
+    (v.abonos === undefined || (Array.isArray(v.abonos) && v.abonos.every(
+      (p) => p && typeof p.monto === "number" && p.monto > 0 && !Number.isNaN(Date.parse(p.fecha))))) &&
     Array.isArray(v.items) &&
     v.items.every(
       (i) =>
@@ -1421,6 +1462,11 @@ function limpiarVenta(v) {
   if (v.comisionPagada) limpia.comisionPagada = v.comisionPagada;
   if (v.numero) limpia.numero = v.numero;
   if (texto(v.cliente)) limpia.cliente = texto(v.cliente);
+  if (v.fiado === true) {
+    limpia.fiado = true;
+    limpia.abonos = (v.abonos || []).map((p) => ({ fecha: p.fecha, monto: p.monto }));
+    if (v.fechaPagado) limpia.fechaPagado = v.fechaPagado;
+  }
   if (v.anulada === true) {
     limpia.anulada = true;
     if (v.fechaAnulacion) limpia.fechaAnulacion = v.fechaAnulacion;
@@ -1438,6 +1484,13 @@ async function leerRespaldo(archivo) {
     return null;
   }
 
+  // Un respaldo de piezas no puede entrar en telefonos, ni al reves (los viejos son de telefonos)
+  const origen = (datos && datos.inventario) || "telefonos";
+  if (origen !== INVENTARIO) {
+    alert("Ese respaldo es de " + origen + ". Cambia a esa pestaña y vuelve a intentarlo.");
+    return null;
+  }
+  if (ES_PIEZAS && Array.isArray(datos.categorias)) datos.categorias.filter((x) => typeof x === "string" && x).forEach(sumarCategoria);
   const lista = datos && datos.articulos;
   const listaVentas = (datos && datos.ventas) || []; // los respaldos viejos no traen ventas
   if (
@@ -1458,6 +1511,7 @@ async function leerRespaldo(archivo) {
 async function recargarTodo() {
   articulos = (await cargarArticulos()).map(normalizar);
   ventas = await cargarVentas();
+  llenarCategorias();
   dibujar();
   dibujarCaja(); // tambien limpia del carrito lo que ya no exista
 }
@@ -1575,14 +1629,104 @@ if ("serviceWorker" in navigator) {
   });
 }
 
+// ===== 11. PESTAÑAS, CATEGORIAS Y FIADOS =====
+const campoFiado = document.getElementById("caja-fiado");
+const campoAbono = document.getElementById("caja-abono");
+const dialogoPendientes = document.getElementById("dialogo-pendientes");
+campoFiado.addEventListener("change", () => { campoAbono.hidden = !campoFiado.checked; });
+
+document.body.classList.toggle("piezas", ES_PIEZAS);
+if (ES_PIEZAS) document.getElementById("nuevo").textContent = "+ Nueva pieza";
+for (const boton of document.querySelectorAll("[data-inventario]")) {
+  boton.setAttribute("aria-pressed", String(boton.dataset.inventario === INVENTARIO));
+  boton.addEventListener("click", () => {
+    if (boton.dataset.inventario === INVENTARIO) return;
+    localStorage.setItem("inventario_activo", boton.dataset.inventario);
+    location.reload(); // recarga la misma pagina con la otra base de datos
+  });
+}
+
+const botonCategoria = document.getElementById("categoria-nueva");
+botonCategoria.hidden = !ES_PIEZAS;
+botonCategoria.addEventListener("click", () => {
+  const nombre = (prompt("Nombre de la categoria:") || "").trim().slice(0, 40);
+  if (!nombre) return;
+  const existente = CATEGORIAS.find((c) => c.toLowerCase() === nombre.toLowerCase()) || nombre;
+  sumarCategoria(existente);
+  llenarCategorias();
+  campoCategoria.value = existente;
+});
+
+// Lo que falta por pagar de una venta fiada
+function saldo(v) {
+  const pagado = (v.abonos || []).reduce((s, p) => s + p.monto, 0);
+  return Math.max(0, Math.round((v.total - pagado) * 100) / 100);
+}
+const porCobrar = () => ventas.filter((v) => v.fiado && !v.anulada && saldo(v) > 0);
+const totalPorCobrar = () => porCobrar().reduce((s, v) => s + saldo(v), 0);
+
+function dibujarPendientes() {
+  const deudas = porCobrar().sort((a, b) => Date.parse(a.fecha) - Date.parse(b.fecha));
+  document.getElementById("pen-total").textContent =
+    "Te deben $" + formatoDinero(totalPorCobrar()) + " (" + deudas.length + " pendientes)";
+  const lista = document.getElementById("pen-lista");
+  lista.replaceChildren(...deudas.map((v) => {
+    const poner = (etiqueta, texto) => {
+      const e = document.createElement(etiqueta);
+      e.textContent = texto;
+      return e;
+    };
+    const barra = document.createElement("progress");
+    barra.max = v.total;
+    barra.value = v.total - saldo(v);
+    const tarjeta = poner("article", "");
+    tarjeta.className = "venta deuda";
+    tarjeta.append(
+      poner("strong", v.cliente + ": $" + formatoDinero(saldo(v))),
+      poner("small", formatoFecha(v.fecha) + ". " + v.items.map((i) => i.cantidad + " x " + i.nombre).join(", ")),
+      barra,
+      poner("small", "Total $" + formatoDinero(v.total) + ", pagado $" + formatoDinero(v.total - saldo(v))),
+      crearBoton("Abonar", "", () => abonar(v)),
+      crearBoton("Ver factura", "secundario", () => abrirFactura(v))
+    );
+    return tarjeta;
+  }));
+  if (deudas.length === 0) lista.textContent = "Nadie te debe nada por ahora.";
+}
+
+async function abonar(v) {
+  const texto = prompt("Cuanto paga " + v.cliente + "? Debe $" + formatoDinero(saldo(v)), saldo(v));
+  if (texto === null) return;
+  const monto = Math.round(Number(texto.replace(/,/g, "")) * 100) / 100;
+  if (!(monto > 0) || monto > saldo(v)) return alert("Escribe un monto entre 0.01 y " + formatoDinero(saldo(v)));
+  const fecha = new Date().toISOString();
+  const nueva = { ...v, abonos: [...v.abonos, { fecha, monto }] };
+  if (saldo(nueva) === 0) nueva.fechaPagado = fecha;
+  try {
+    await guardarTodo([], [nueva]);
+  } catch {
+    return alert("No se pudo guardar el abono.");
+  }
+  ventas[ventas.findIndex((x) => x.id === v.id)] = nueva;
+  dibujar();
+  dibujarPendientes();
+}
+
+document.getElementById("abrir-pendientes").addEventListener("click", () => {
+  dibujarPendientes();
+  dialogoPendientes.showModal();
+});
+document.getElementById("cerrar-pendientes").addEventListener("click", () => dialogoPendientes.close());
+
 // ===== 10. INICIO =====
 async function iniciar() {
   mostrarUltimoRespaldo();
   llenarCategorias();
   dibujarVendedores();
-  await migrarDeLocalStorage();
+  if (!ES_PIEZAS) await migrarDeLocalStorage();
   articulos = (await cargarArticulos()).map(normalizar);
   ventas = await cargarVentas();
+  llenarCategorias();
   dibujar();
 }
 iniciar();

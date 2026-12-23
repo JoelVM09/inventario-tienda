@@ -40,6 +40,11 @@
   </header>
 
   <main class="pagina">
+    <div class="pestanas" role="group" aria-label="Inventario">
+      <button type="button" data-inventario="telefonos">Telefonos</button>
+      <button type="button" data-inventario="piezas">Piezas</button>
+    </div>
+    <button type="button" id="abrir-pendientes" class="boton-pendientes">Pagos pendientes: <span id="pen-boton-total">$0.00</span></button>
     <section class="resumen conteos" aria-label="Resumen del inventario">
       <div class="chip">
         <span class="chip-num" id="stat-articulos">0</span>
@@ -148,6 +153,7 @@
           </label>
         </div>
         <small class="ayuda">El precio de compra es lo que te costo cada unidad; sirve para calcular tu ganancia.</small>
+        <button type="button" id="categoria-nueva" class="secundario" hidden>+ Categoria</button>
         <label>Codigo (SKU)
           <input id="sku" type="text" maxlength="40">
         </label>
@@ -205,6 +211,8 @@
           <button type="button" id="vendedor-nuevo" class="secundario">Agregar</button>
           <button type="button" id="vendedor-quitar" class="secundario">Quitar</button>
         </div>
+        <label class="fiado"><input id="caja-fiado" type="checkbox"> Fiado (paga despues)</label>
+        <input id="caja-abono" type="number" inputmode="decimal" min="0" step="0.01" placeholder="Abona hoy (opcional)" aria-label="Abono" hidden>
         <div class="caja-total"><span>Total</span><strong id="caja-total">$0.00</strong></div>
         <div class="acciones-form">
           <button type="button" id="caja-finalizar">Finalizar compra</button>
@@ -288,6 +296,16 @@
       </div>
       <div id="factura-hoja"></div>
       <button type="button" id="factura-imprimir">Imprimir o guardar PDF</button>
+    </div>
+  </dialog>
+  <dialog id="dialogo-pendientes">
+    <div class="dialogo-contenido">
+      <div class="dialogo-cabecera">
+        <h2>Pagos pendientes</h2>
+        <button type="button" id="cerrar-pendientes" class="icono" aria-label="Cerrar">&times;</button>
+      </div>
+      <p id="pen-total" class="historial-resumen"></p>
+      <div id="pen-lista" class="caja-lista"></div>
     </div>
   </dialog>
   <div id="impresion"></div>

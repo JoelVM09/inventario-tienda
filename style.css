@@ -379,9 +379,7 @@ button.boton-caja { background: #fff; color: #1e40af; border-color: #fff; }
 .contador[hidden] { display: none; }
 
 .caja-lista { display: grid; gap: .5rem; margin-top: .6rem; }
-.caja-pestanas { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; margin-bottom: .8rem; }
-.caja-pestanas button[aria-pressed="false"] { background: transparent; color: var(--tinta); border-color: var(--linea); }
-#ir-carrito { width: 100%; }
+.caja-titulo { margin: 1.2rem 0 0; font-size: 1rem; }
 .nota { margin: .4rem 0 0; font-size: .8rem; color: var(--suave); }
 .compacto { padding: 1rem; }
 
@@ -554,3 +552,13 @@ button.boton-caja { background: #fff; color: #1e40af; border-color: #fff; }
   body > * { display: none !important; }
   body > #impresion { display: block !important; }
 }
+/* ===== Pestañas, Piezas y fiados ===== */
+body.piezas { --acento: #0f766e; --barra: linear-gradient(135deg, #0f766e, #115e59); }
+.pestanas, .caja-pestanas { display: grid; grid-template-columns: 1fr 1fr; gap: .4rem; margin: .8rem 0; }
+:is(.pestanas, .caja-pestanas) button[aria-pressed="false"] { background: var(--papel); color: var(--tinta); border-color: var(--linea); }
+.boton-pendientes { width: 100%; background: var(--chip-ambar-f); color: var(--chip-ambar-t); }
+.fiado { display: flex; align-items: center; gap: .5rem; margin: .5rem 0; }
+.fiado input { width: 24px; min-height: 24px; }
+#caja-abono { margin-bottom: .5rem; }
+.deuda { display: grid; gap: .5rem; }
+.deuda progress { width: 100%; accent-color: var(--ok); }
