@@ -2,8 +2,8 @@
 <html lang="es">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#2563eb">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#00042b">
   <link rel="manifest" href="manifest.json">
   <link rel="icon" type="image/png" href="icon-192.png">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -14,304 +14,45 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header class="barra">
-    <div class="barra-interior">
-      <h1>VM Movil</h1>
-      <div class="barra-botones">
-      <button type="button" id="abrir-caja" class="boton-caja">Caja <span id="caja-contador" class="contador" hidden>0</span></button>
-      <details class="menu-respaldo" id="menu-respaldo">
-        <summary>Menu</summary>
-        <div class="menu-caja">
-          <button type="button" id="abrir-ganancias" class="secundario">Ganancias</button>
-          <button type="button" id="abrir-comisiones" class="secundario">Comisiones</button>
-          <button type="button" id="abrir-historial" class="secundario">Historial de ventas</button>
-          <button type="button" id="instalar" class="secundario" hidden>Instalar app</button>
-          <p id="ayuda-ios" class="nota" hidden>Para instalarla en iPhone: toca Compartir y luego Agregar a pantalla de inicio.</p>
-          <p id="ultimo-respaldo"></p>
-          <button type="button" id="exportar" class="secundario">Exportar respaldo</button>
-          <button type="button" id="importar" class="secundario">Importar respaldo (combinar)</button>
-          <button type="button" id="restaurar" class="secundario peligro">Restaurar (reemplazar todo)</button>
-          <button type="button" id="exportar-csv" class="secundario">Exportar lista (CSV)</button>
-          <input id="archivo-respaldo" type="file" accept=".json,application/json" hidden>
-        </div>
-      </details>
-      </div>
-    </div>
-  </header>
+  <!-- Pantalla de PIN: solo aparece si el dueño puso uno -->
+  <div id="entrada" class="entrada" hidden></div>
 
-  <main class="pagina">
-    <div class="pestanas" role="group" aria-label="Inventario">
-      <button type="button" data-inventario="telefonos">Telefonos</button>
-      <button type="button" data-inventario="piezas">Piezas</button>
-    </div>
-    <button type="button" id="abrir-pendientes" class="boton-pendientes">Pagos pendientes: <span id="pen-boton-total">$0.00</span></button>
-    <section class="resumen conteos" aria-label="Resumen del inventario">
-      <div class="chip">
-        <span class="chip-num" id="stat-articulos">0</span>
-        <span class="chip-txt">Articulos</span>
-      </div>
-      <button type="button" class="chip chip-bajo" id="chip-bajo" aria-pressed="false">
-        <span class="chip-num" id="stat-bajo">0</span>
-        <span class="chip-txt">Stock bajo</span>
-      </button>
-      <button type="button" class="chip chip-agotado" id="chip-agotado" aria-pressed="false">
-        <span class="chip-num" id="stat-agotado">0</span>
-        <span class="chip-txt">Agotados</span>
-      </button>
-    </section>
+  <div id="app" class="app" hidden>
+    <aside class="lado">
+      <a class="marca-app" href="#/panel"><img class="logo-app" src="logo.jpeg" alt="Ir al panel"></a>
+      <nav id="menu-lado" class="menu-lado" aria-label="Menu principal"></nav>
+      <button type="button" id="instalar" class="enlace-menu" hidden>Instalar app</button>
+    </aside>
 
-    <section class="inventario" aria-label="Inventario actual">
-      <h2 class="inventario-titulo">Inventario actual</h2>
-      <div class="ganancia-fila">
-        <span>Invertido<small>Lo que te costo todo lo que tienes en stock</small></span>
-        <strong id="stat-invertido">$0.00</strong>
-      </div>
-      <div class="ganancia-fila">
-        <span>Valor de venta<small>Lo que recibirias si vendes todo</small></span>
-        <strong id="stat-venta-inv">$0.00</strong>
-      </div>
-      <div class="ganancia-fila ganancia-neta" id="fila-ganancia-inv">
-        <span>Ganancia en inventario<small>Valor de venta menos invertido</small></span>
-        <strong id="stat-ganancia-inv">$0.00</strong>
-      </div>
-      <div id="inv-aviso"></div>
-    </section>
-
-    <section class="resumen resumen-ventas" aria-label="Ventas">
-      <button type="button" class="chip chip-hoy" id="chip-hoy">
-        <span class="chip-num" id="stat-ventas-hoy">$0.00</span>
-        <span class="chip-txt">Vendido hoy</span>
-        <span class="chip-extra" id="stat-ganancia-hoy">Ganancia: $0.00</span>
-      </button>
-      <button type="button" class="chip chip-mes" id="chip-mes">
-        <span class="chip-num" id="stat-ventas-mes">$0.00</span>
-        <span class="chip-txt">Vendido este mes</span>
-        <span class="chip-extra" id="stat-ganancia-mes">Ganancia: $0.00</span>
-      </button>
-    </section>
-
-    <div class="buscar">
-      <input id="buscador" type="search" placeholder="Buscar por nombre, SKU o categoria">
+    <div class="contenido">
+      <header class="barra">
+        <a class="marca-movil" href="#/panel"><img class="logo-app" src="logo.jpeg" alt="Ir al panel"></a>
+        <h1 id="titulo">Panel</h1>
+        <span id="nombre-app" class="nombre-app">VM Movil</span>
+      </header>
+      <!-- Aqui se dibuja cada pantalla (ver VISTAS en los archivos de js/) -->
+      <main id="vista"></main>
     </div>
 
-    <div class="filtros">
-      <select id="filtro-estado" aria-label="Filtrar por estado">
-        <option value="todos">Todos los estados</option>
-        <option value="disponible">Disponible</option>
-        <option value="bajo">Stock bajo</option>
-        <option value="agotado">Agotado</option>
-      </select>
-      <select id="filtro-categoria" aria-label="Filtrar por categoria">
-        <option value="todas">Todas las categorias</option>
-      </select>
-      <select id="orden" aria-label="Ordenar articulos">
-        <option value="nombre">Ordenar: nombre (A-Z)</option>
-        <option value="cantidad-asc">Ordenar: cantidad, menor a mayor</option>
-        <option value="cantidad-desc">Ordenar: cantidad, mayor a menor</option>
-        <option value="precio-asc">Ordenar: precio, menor a mayor</option>
-        <option value="precio-desc">Ordenar: precio, mayor a menor</option>
-      </select>
-    </div>
+    <nav id="menu-abajo" class="menu-abajo" aria-label="Menu principal"></nav>
+  </div>
 
-    <div id="lista" class="rejilla"></div>
-    <p id="vacio" class="vacio" hidden></p>
-  </main>
-
-  <button type="button" id="nuevo" class="fab">+ Nuevo articulo</button>
-
-  <dialog id="dialogo-form">
-    <div class="dialogo-contenido">
-      <div class="dialogo-cabecera">
-        <h2 id="titulo-form">Nuevo articulo</h2>
-        <button type="button" id="cerrar-form" class="icono" aria-label="Cerrar">&times;</button>
-      </div>
-
-      <form id="formulario">
-        <label>Nombre
-          <input id="nombre" type="text" required maxlength="80">
-        </label>
-        <label>Categoria
-          <select id="categoria" required>
-            <option value="">Selecciona una categoria</option>
-          </select>
-        </label>
-        <div class="fila-2">
-          <label>Cantidad
-            <input id="cantidad" type="number" inputmode="numeric" min="0" step="1" value="0" required>
-          </label>
-          <label>Stock minimo
-            <input id="minimo" type="number" inputmode="numeric" min="0" step="1" value="0" required>
-          </label>
-        </div>
-        <small class="ayuda">El stock minimo avisa cuando queden esas unidades o menos.</small>
-        <div class="fila-2">
-          <label>Precio de compra
-            <input id="costo" type="number" inputmode="decimal" min="0" step="0.01" value="0" required>
-          </label>
-          <label>Precio de venta
-            <input id="precio" type="number" inputmode="decimal" min="0" step="0.01" value="0" required>
-          </label>
-        </div>
-        <small class="ayuda">El precio de compra es lo que te costo cada unidad; sirve para calcular tu ganancia.</small>
-        <button type="button" id="categoria-nueva" class="secundario" hidden>+ Categoria</button>
-        <label>Codigo (SKU)
-          <input id="sku" type="text" maxlength="40">
-        </label>
-
-        <div class="campo">
-          <span>Imagen</span>
-          <label class="archivo">
-            <input id="imagen" type="file" accept="image/*" class="solo-lectores">
-            Elegir imagen
-          </label>
-        </div>
-        <div id="vista" class="vista" hidden>
-          <img id="vista-img" alt="Vista previa">
-          <button type="button" id="quitar-imagen" class="secundario">Quitar imagen</button>
-        </div>
-
-        <div class="acciones-form">
-          <button type="submit" id="boton-guardar">Guardar articulo</button>
-          <button type="button" id="boton-cancelar" class="secundario">Cancelar</button>
-        </div>
-      </form>
-    </div>
-  </dialog>
-
-  <dialog id="dialogo-caja">
-    <div class="dialogo-contenido">
-      <div class="dialogo-cabecera">
-        <h2>Caja</h2>
-        <button type="button" id="cerrar-caja" class="icono" aria-label="Cerrar">&times;</button>
-      </div>
-
-      <div class="caja-pestanas" role="group" aria-label="Partes de la caja">
-        <button type="button" id="tab-productos" aria-pressed="true">Productos</button>
-        <button type="button" id="tab-carrito" aria-pressed="false">Carrito (<span id="tab-carrito-num">0</span>)</button>
-      </div>
-
-      <div id="vista-productos">
-      <input id="caja-buscar" type="search" placeholder="Buscar articulo para vender">
-      <div id="caja-resultados" class="caja-lista"></div>
-      <p id="caja-nota" class="nota" hidden></p>
-
-      <div class="caja-pie">
-        <button type="button" id="ir-carrito">Ver carrito</button>
-      </div>
-      </div>
-
-      <div id="vista-carrito" hidden>
-      <div id="caja-carrito" class="caja-lista"></div>
-      <p id="caja-vacio" class="vacio compacto">El carrito esta vacio. Agrega articulos desde Productos.</p>
-
-      <div class="caja-pie">
-        <input id="caja-cliente" type="text" maxlength="60" placeholder="Cliente (opcional)" aria-label="Cliente">
-        <div class="vendedor-fila">
-          <select id="caja-vendedor" aria-label="Vendedor"></select>
-          <button type="button" id="vendedor-nuevo" class="secundario">Agregar</button>
-          <button type="button" id="vendedor-quitar" class="secundario">Quitar</button>
-        </div>
-        <label class="fiado"><input id="caja-fiado" type="checkbox"> Fiado (paga despues)</label>
-        <input id="caja-abono" type="number" inputmode="decimal" min="0" step="0.01" placeholder="Abona hoy (opcional)" aria-label="Abono" hidden>
-        <div class="caja-total"><span>Total</span><strong id="caja-total">$0.00</strong></div>
-        <div class="acciones-form">
-          <button type="button" id="caja-finalizar">Finalizar compra</button>
-          <button type="button" id="caja-vaciar" class="secundario">Vaciar carrito</button>
-        </div>
-      </div>
-      </div>
-    </div>
-  </dialog>
-
-  <dialog id="dialogo-ganancias">
-    <div class="dialogo-contenido">
-      <div class="dialogo-cabecera">
-        <h2>Ganancias</h2>
-        <button type="button" id="cerrar-ganancias" class="icono" aria-label="Cerrar">&times;</button>
-      </div>
-
-      <select id="ganancias-periodo" aria-label="Periodo">
-        <option value="hoy">Hoy</option>
-        <option value="mes">Este mes</option>
-        <option value="todas">Todas</option>
-      </select>
-
-      <div class="ganancias-lista">
-        <div class="ganancia-fila">
-          <span>Venta bruta<small>Todo lo que se vendio</small></span>
-          <strong id="gan-bruta">$0.00</strong>
-        </div>
-        <div class="ganancia-fila">
-          <span>Costo de lo vendido<small>Lo que te costo esa mercancia</small></span>
-          <strong id="gan-costo">$0.00</strong>
-        </div>
-        <div class="ganancia-fila ganancia-neta" id="gan-fila-neta">
-          <span>Ganancia neta<small>Venta bruta menos costo</small></span>
-          <strong id="gan-neta">$0.00</strong>
-        </div>
-      </div>
-      <p id="gan-detalle" class="nota"></p>
-      <div id="gan-avisos"></div>
-      <button type="button" id="gan-ver-ventas" class="secundario">Ver historial de ventas</button>
-    </div>
-  </dialog>
-
-  <dialog id="dialogo-historial">
-    <div class="dialogo-contenido">
-      <div class="dialogo-cabecera">
-        <h2>Historial de ventas</h2>
-        <button type="button" id="cerrar-historial" class="icono" aria-label="Cerrar">&times;</button>
-      </div>
-
-      <select id="historial-periodo" aria-label="Periodo">
-        <option value="hoy">Hoy</option>
-        <option value="mes">Este mes</option>
-        <option value="todas">Todas</option>
-      </select>
-      <p id="historial-resumen" class="historial-resumen"></p>
-      <div id="historial-lista" class="caja-lista"></div>
-      <p id="historial-vacio" class="vacio compacto" hidden>No hay ventas en este periodo.</p>
-    </div>
-  </dialog>
-
-  <dialog id="dialogo-comisiones">
-    <div class="dialogo-contenido">
-      <div class="dialogo-cabecera">
-        <h2>Comisiones</h2>
-        <button type="button" id="cerrar-comisiones" class="icono" aria-label="Cerrar">&times;</button>
-      </div>
-      <div class="fila-2">
-        <input id="com-mes" type="month" aria-label="Mes">
-        <select id="com-vendedor" aria-label="Vendedor"></select>
-      </div>
-      <div id="com-lista" class="caja-lista"></div>
-    </div>
-  </dialog>
-
-  <dialog id="dialogo-factura">
-    <div class="dialogo-contenido">
-      <div class="dialogo-cabecera">
-        <h2>Factura</h2>
-        <button type="button" id="cerrar-factura" class="icono" aria-label="Cerrar">&times;</button>
-      </div>
-      <div id="factura-hoja"></div>
-      <button type="button" id="factura-imprimir">Imprimir o guardar PDF</button>
-    </div>
-  </dialog>
-  <dialog id="dialogo-pendientes">
-    <div class="dialogo-contenido">
-      <div class="dialogo-cabecera">
-        <h2>Pagos pendientes</h2>
-        <button type="button" id="cerrar-pendientes" class="icono" aria-label="Cerrar">&times;</button>
-      </div>
-      <p id="pen-total" class="historial-resumen"></p>
-      <div id="pen-lista" class="caja-lista"></div>
-    </div>
-  </dialog>
   <div id="impresion"></div>
+  <div id="aviso" class="aviso" role="status" popover="manual"></div>
+  <noscript>Esta app necesita JavaScript para funcionar.</noscript>
 
-  <div id="aviso" class="aviso" role="status" hidden></div>
-
-  <script src="app.js"></script>
+  <!-- El orden importa: cada archivo usa lo que definen los anteriores -->
+  <script src="js/1-util.js"></script>
+  <script src="js/2-datos.js"></script>
+  <script src="js/3-inventario.js"></script>
+  <script src="js/4-caja.js"></script>
+  <script src="js/5-ventas.js"></script>
+  <script src="js/6-reparaciones.js"></script>
+  <script src="js/7-clientes.js"></script>
+  <script src="js/8-compras.js"></script>
+  <script src="js/9-compat-notas.js"></script>
+  <script src="js/10-reportes.js"></script>
+  <script src="js/11-ajustes.js"></script>
+  <script src="js/12-app.js"></script>
 </body>
 </html>

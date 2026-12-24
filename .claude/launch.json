@@ -1,0 +1,6 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "vm-movil", "runtimeExecutable": "node", "runtimeArgs": ["-e", "const h=require('http'),f=require('fs'),p=require('path');const t={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.png':'image/png','.jpeg':'image/jpeg'};h.createServer((q,r)=>{let u=decodeURIComponent(q.url.split('?')[0]);if(u.endsWith('/'))u+='index.html';const a=p.join(process.cwd(),p.normalize(u));if(!a.startsWith(process.cwd())){r.writeHead(403);return r.end()}f.readFile(a,(e,d)=>{r.writeHead(e?404:200,{'Content-Type':t[p.extname(a)]||'text/plain','Cache-Control':'no-store'});r.end(e?'':d)})}).listen(5178,'127.0.0.1')"], "port": 5178 }
+  ]
+}

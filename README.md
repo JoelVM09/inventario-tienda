@@ -1,61 +1,49 @@
-# Inventario para tienda de celulares
+# VM Movil
 
-Programa de inventario sencillo que funciona directo en el navegador. No necesita servidor, instalacion ni internet para usarse.
+App de inventario, caja y reparaciones para una tienda de celulares. Funciona en el navegador, se instala como app y sirve sin internet. No necesita servidor.
 
 ## Que puede hacer
 
-- Guardar, editar y eliminar articulos (nombre, categoria, SKU opcional, cantidad, precio e imagen)
-- Estados automaticos: **Disponible**, **Stock bajo** (segun el minimo de cada articulo) y **Agotado** (cantidad 0)
-- Caja: arma un carrito, finaliza la compra y el stock se resta solo; muestra lo vendido hoy y este mes
-- Rebajas al vender (monto o porcentaje por unidad), con autorizacion si queda debajo del costo
-- Vendedores: cada venta guarda quien vendio
-- Comisiones: 40% de la ganancia, por vendedor y por mes, pendiente o pagada
-- Factura con numero consecutivo y cliente, para imprimir o guardar en PDF
-- Historial de ventas, con opcion de anular una venta (las unidades vuelven al inventario)
-- Precio de compra y de venta: muestra la venta bruta y la ganancia neta (hoy, este mes o todas)
-- Buscador, filtros por estado y categoria, y orden por nombre, cantidad o precio
-- Alerta cuando hay articulos con stock bajo o agotados
-- Inventario actual: cuanto tienes invertido, cuanto valdria vendido todo y la ganancia posible
-- Exportar la lista a CSV para abrirla en Excel
-- Respaldo: exportar todo a un archivo, importarlo (combinando) o restaurarlo (reemplazando todo, con copia de seguridad previa)
-- Instalable como app (PWA) y funciona sin conexion
+- **Panel:** ingresos del dia, reparaciones en curso y avisos que se tocan para ir directo al problema
+- **Inventario** de Tienda y Piezas: ubicacion, comentarios, fotos con la camara, variantes, combos, telefonos por IMEI, piezas recuperadas, etiquetas con codigo de barras, conteo fisico e historial de movimientos
+- **Caja:** carrito que no se pierde, rebajas, fiados, forma de pago, devuelta, lector de codigo de barras
+- **Caja y gastos:** apertura, cierre, cuadre, entradas, retiros y gastos
+- **Ventas:** facturas, devoluciones, garantias, anulaciones y pagos pendientes
+- **Reparaciones:** ingreso con IMEI, falla, fotos, accesorios, pruebas, clave, firma y anticipo; estados, piezas del inventario, historial, entrega y garantia
+- **Clientes:** historial, clasificacion, notas y recordatorios
+- **Compras:** proveedores, ordenes de compra y recepcion de mercancia
+- **Compatibilidad:** que covers, protectores y piezas comparten varios modelos
+- **Notas** con formato, para imprimir o abrir en Word
+- **Reportes** con ganancia real y Excel, y **comisiones** de vendedores y tecnicos
+- **WhatsApp:** abre el mensaje ya escrito (equipo listo, recordatorio, cobro, recibo)
+- **Equipo con PIN** y permisos para dueño, vendedor y tecnico
+- **Respaldos** automaticos y manuales
 
 ## Como usarlo
 
-1. Descarga o clona este repositorio.
-2. Abre `index.html` en tu navegador (doble clic).
-
-O usa la version publicada en GitHub Pages, si el repositorio la tiene activada.
+Abre `index.html` en el navegador, o usa la version publicada en GitHub Pages.
 
 ## Importante: donde se guardan los datos
 
-Los datos se guardan **dentro del navegador** (IndexedDB), en el dispositivo donde lo usas. Esto significa que:
+Los datos viven **dentro del navegador de cada aparato**. No se comparten entre equipos, y se pierden si se borran los datos del navegador. En Ajustes, Respaldos:
 
-- Cada persona que abra el programa tiene su propio inventario, vacio al inicio.
-- Si se borran los datos del navegador, el inventario se pierde.
-- Los datos de un navegador o equipo no aparecen en otro.
+- **Descargar respaldo:** guarda todo en un archivo.
+- **Elegir carpeta** (Chrome o Edge en computadora): guarda un archivo por dia. Si eliges la carpeta de Google Drive, se sube sola a la nube.
+- **Copias internas:** para deshacer un error. No protegen si se pierde el aparato.
 
-Por eso conviene usar **Exportar respaldo** con frecuencia y guardar el archivo en otro lugar. Para pasar el inventario a otro equipo, exporta el respaldo en el primero e importalo en el segundo.
+No subas los respaldos a un repositorio publico: tienen los datos de tus clientes.
 
-No subas tus archivos de respaldo a un repositorio publico: contienen tu inventario y tus precios.
+## Archivos
 
-## Personalizar
+| Archivo | Funcion |
+|---|---|
+| `index.html` | Estructura de la pagina; cada pantalla se dibuja desde `js/` |
+| `style.css` | Apariencia. Los colores estan al inicio |
+| `js/1-util.js` | Herramientas: ventanas, formularios, fechas, Excel, codigo de barras, firma |
+| `js/2-datos.js` | Base de datos, configuracion y reglas de negocio |
+| `js/3-inventario.js` a `js/11-ajustes.js` | Una pantalla o grupo de pantallas por archivo |
+| `js/12-app.js` | Panel, menu y arranque |
+| `sw.js`, `manifest.json` | App instalable y uso sin internet |
+| `logo.jpeg`, `icon-*.png`, `apple-touch-icon.png` | Logo e iconos |
 
-- **Categorias:** edita la lista `CATEGORIAS` al inicio de `app.js`.
-- **Colores:** edita las variables al inicio de `style.css`.
-
-## Estructura
-
-| Archivo      | Funcion                                      |
-|--------------|----------------------------------------------|
-| `index.html` | Estructura de la pagina                      |
-| `style.css`  | Apariencia                                   |
-| `app.js`     | Logica: almacenamiento, reglas, caja, historial y respaldo |
-| `manifest.json` | Datos de la app instalable (nombre, colores, iconos) |
-| `sw.js`      | Service worker: permite abrir la app sin internet |
-| `icon-*.png`, `apple-touch-icon.png` | Iconos de la app |
-## Piezas y fiados
-
-- Inventario de piezas aparte, en su propia pestaña, con categorias propias y comision del 50%
-- Ventas fiadas, abonos y lista de pagos pendientes
-- Cada pestaña se respalda por separado
+Para publicar hay que subir **todos** los archivos, incluida la carpeta `js`.
