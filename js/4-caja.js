@@ -254,7 +254,7 @@ async function finalizarVenta(abonoEscrito) {
   // La venta guarda precio, costo y comision de ESTE momento: cambiar el articulo despues no la altera
   const fecha = ahoraISO();
   const venta = {
-    id: nuevoId(), fecha, total, inventario: "telefonos",
+    id: nuevoId(), fecha, total, inventario: "telefonos", ...conSerie(),
     numero: siguiente("ventas", "numero", (v) => v.inventario !== "piezas"),
     cliente: nombre, clienteId: buscarCliente(nombre)?.id || "", vendedor: carrito.vendedor, metodo: carrito.metodo, turnoId: turnoAbierto()?.id || null,
     items: lineas.map((l) => ({

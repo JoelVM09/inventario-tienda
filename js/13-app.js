@@ -1,4 +1,4 @@
-// ===== 12. APP: panel de inicio, menu, cambio de pantallas y arranque =====
+// ===== 13. APP: panel de inicio, menu, cambio de pantallas y arranque =====
 
 // ----- Lo que necesita atencion. Cada aviso se puede tocar y lleva a donde se resuelve -----
 function avisosPendientes() {
@@ -17,6 +17,10 @@ function avisosPendientes() {
     const pieza = n((x) => x.estado === "pieza");
     poner(pieza, plural(pieza, "equipo esperando pieza", "equipos esperando pieza"), "ambar", aOrdenes("pieza"));
   }
+  const negativos = db.articulos.filter((a) => a.cantidad < 0);
+  if (!puede("caja") && !puede("editar")) negativos.length = 0;
+  // pasa si dos equipos venden la ultima unidad sin internet
+  poner(negativos.length, negativos.length === 1 ? 'Se vendio de mas: "' + nombreCompleto(negativos[0]) + '" quedo en ' + negativos[0].cantidad + ". Cuentalo y corrige." : negativos.length + " articulos quedaron con existencias negativas. Cuentalos y corrige.", "rojo", () => irAInventario({ estado: "agotado" }, negativos[0].inventario));
   if (puede("editar")) for (const inv of Object.keys(INVENTARIOS)) {
     const cero = db.articulos.filter((a) => a.inventario === inv && (puede("costos") ? sinPrecio(a) : a.precio === 0));
     // Un solo articulo: se abre directo. Varios: se ve la lista de los que faltan.
@@ -91,6 +95,8 @@ function dibujarMenu() {
   const lado = document.getElementById("menu-lado");
   lado.replaceChildren(...visibles().map(enlaceMenu));
   if (usuario) lado.append(boton("Salir (" + usuario.nombre + ")", "enlace-menu", salir, "salir"));
+  if (sesion) lado.append(h("button", { type: "button", clase: "estado-nube", onclick: tocarNube, hidden: true }));
+  pintarNube();
   const abajo = ABAJO.filter((id) => visibles().includes(id));
   document.getElementById("menu-abajo").replaceChildren(...abajo.map(enlaceMenu),
     h("button", { type: "button", "aria-current": vistaActual.id && !abajo.includes(vistaActual.id) && "page", onclick: menuMas }, icono("mas"), h("span", null, "Mas")));
@@ -144,8 +150,8 @@ if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
 
 // ----- Arranque -----
 function arrancarSesion() {
-  usuario = hayAcceso() ? db.equipo.find((e) => e.id === sessionStorage.getItem("vm_usuario") && e.pin && e.activo !== false) || null : null;
-  if (hayAcceso() && !usuario) return pantallaEntrada();
+  usuario = sesion ? buscar("equipo", sesion.persona) || null : hayAcceso() ? db.equipo.find((e) => e.id === sessionStorage.getItem("vm_usuario") && e.pin && e.activo !== false) || null : null;
+  if (hayAcceso() && !usuario) return sesion ? pantallaCuenta() : pantallaEntrada();
   document.getElementById("entrada").hidden = true;
   document.getElementById("app").hidden = false;
   navegar();
@@ -171,6 +177,8 @@ async function iniciar() {
   try {
     migrados = await migrar();
     await cargarTodo();
+    if (sesion) { if (!(await prepararNube())) return; }
+    else if ((await leer("meta", "subido")) || !(db.articulos.length || db.ventas.length || db.ordenes.length)) return pantallaCuenta(); // equipo nuevo, o sus datos ya estan en la nube
   } catch (error) {
     console.error(error);
     document.getElementById("app").hidden = false;
@@ -183,7 +191,9 @@ async function iniciar() {
   window.addEventListener("unhandledrejection", (ev) => { console.error(ev.reason); mostrarAviso("Algo fallo: " + (ev.reason?.message || "intenta otra vez")); });
   // al cerrar o cambiar de app se guarda la nota abierta
   document.addEventListener("visibilitychange", () => { if (document.hidden && vistaActual.refrescar.alSalir) vistaActual.refrescar.alSalir(); });
+  window.addEventListener("storage", (ev) => { if (ev.key === "vm_sesion" && JSON.parse(ev.newValue || "null")?.uid !== sesion?.uid) location.reload(); }); // entraron o salieron en otra pestaña
   arrancarSesion();
+  if (sesion) { vigilarNube(); sincronizar().then(() => ofrecerSubida()); }
   if (navigator.storage?.persist) navigator.storage.persist().catch(() => {}); // pide que no borre los datos por falta de espacio
   await respaldoAutomatico();
   setInterval(() => respaldoAutomatico(), 10 * 60000);

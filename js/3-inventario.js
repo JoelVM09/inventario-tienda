@@ -202,13 +202,17 @@ function editarArticulo(original, inicial = {}) {
         await avisar("Ya existe otro articulo con ese SKU.");
         return false;
       }
-      const listaImeis = d.porImei ? separarComas(d.imeis) : [];
+      const antes = d.porImei ? a.imeis.map((i) => i.imei) : [];
+      const escritos = d.porImei ? separarComas(d.imeis) : [];
+      // si no los tocaste, valen los de ahora (pudo venderse uno en otro equipo mientras editabas)
+      const listaImeis = actual && d.porImei && a.porImei && antes.join() === escritos.join() ? actual.imeis.map((i) => i.imei) : escritos;
+      const escrita = Math.round(numero(d.cantidad));
       const repetido = listaImeis.find((i) => db.articulos.some((x) => x.id !== actual?.id && x.imeis.some((y) => y.imei === i)));
       if (repetido) { await avisar("El IMEI " + repetido + " ya esta en otro articulo."); return false; }
       const nuevo = normalizar({
         ...(actual || { id: nuevoId(), inventario: a.inventario, familia: a.familia }),
         nombre: d.nombre, categoria: d.categoria, sku: d.sku, ubicacion: d.ubicacion, comentario: d.comentario, imagen,
-        cantidad: Math.max(0, Math.round(numero(d.cantidad))), minimo: Math.max(0, Math.round(numero(d.minimo))),
+        cantidad: actual && escrita === a.cantidad ? actual.cantidad : Math.max(0, escrita), minimo: Math.max(0, Math.round(numero(d.minimo))),
         costo: d.costo === undefined ? a.costo : r2(numero(d.costo)), precio: r2(numero(d.precio)),
         modelos: separarComas(d.modelos).join(", "), variante: d.variante, garantiaDias: Math.round(numero(d.garantiaDias)),
         condicion: d.condicion, origen: d.origen, porImei: d.porImei, imeis: listaImeis.map((imei) => ({ imei })),

@@ -1,6 +1,10 @@
 // ===== 2. DATOS: la unica parte que sabe donde y como se guarda la informacion =====
 
-const BD_NOMBRE = "vm_movil_bd";
+const BD_LOCAL = "vm_movil_bd"; // la de siempre, sin nube
+// Si hay una cuenta abierta (ver 12-nube.js), cada cuenta tiene su propia base en este equipo
+const sesion = (() => { try { return JSON.parse(localStorage.getItem("vm_sesion")); } catch { return null; } })();
+const BD_NOMBRE = sesion ? "vm_nube_" + sesion.uid : BD_LOCAL;
+const serieEquipo = () => (sesion && localStorage.getItem("vm_serie")) || ""; // letra de este equipo para numerar
 const BD_VERSION = 1;
 // Estas tablas se cargan en memoria al abrir la app
 const TABLAS = ["articulos", "ventas", "clientes", "ordenes", "dinero", "turnos", "movimientos",
@@ -16,7 +20,7 @@ function abrirBD() {
     bdPromesa = new Promise((resolver, rechazar) => {
       const p = indexedDB.open(BD_NOMBRE, BD_VERSION);
       p.onupgradeneeded = () => {
-        for (const t of [...TABLAS, ...TABLAS_APARTE]) {
+        for (const t of [...TABLAS, ...TABLAS_APARTE, ...(sesion ? ["salida"] : [])]) { // "salida": cambios que faltan por subir
           if (!p.result.objectStoreNames.contains(t)) p.result.createObjectStore(t, { keyPath: "id" });
         }
       };
@@ -62,9 +66,11 @@ async function transaccion(tablas, accion) {
 async function guardar(cambios, borrar = {}) {
   const tablas = [...new Set([...Object.keys(cambios), ...Object.keys(borrar)])];
   if (tablas.length === 0) return;
-  const actualizado = ahoraISO(); // sirve para una futura sincronizacion entre equipos
+  const actualizado = ahoraISO(); // marca la version de cada registro
   const nuevos = Object.fromEntries(Object.entries(cambios).map(([t, regs]) => [t, regs.map((r) => ({ ...r, actualizado }))]));
-  await transaccion(tablas, (almacen) => {
+  const salida = sesion ? prepararLotes(cambios, nuevos, borrar) : [];
+  await transaccion(salida.length ? [...tablas, "salida"] : tablas, (almacen) => {
+    for (const x of salida) almacen("salida").put(x);
     for (const [t, regs] of Object.entries(nuevos)) for (const r of regs) almacen(t).put(r);
     for (const [t, ids] of Object.entries(borrar)) for (const id of ids) almacen(t).delete(id);
   });
@@ -82,6 +88,7 @@ async function guardar(cambios, borrar = {}) {
   }
   if (tablas.some((t) => db[t] || t === "fotos")) ultimoCambio = Date.now(); // hay algo nuevo que respaldar
   avisarOtrasPestanas();
+  if (salida.length) pronto(); // sube enseguida si hay internet
 }
 
 let ultimoCambio = 0;
@@ -95,7 +102,10 @@ function buscar(tabla, id) {
 
 async function cargarTodo() {
   const listas = await Promise.all(TABLAS.map((t) => leer(t)));
-  TABLAS.forEach((t, i) => { db[t] = listas[i]; });
+  TABLAS.forEach((t, i) => {
+    if (sesion) { const m = new Map(listas[i].map((r) => [r.id, r.actualizado])); for (const r of db[t]) if (m.get(r.id) !== r.actualizado) recordarVersion(t, r); }
+    db[t] = listas[i];
+  });
   indices.clear();
   aplicarConfig((await leer("meta", "config")) || {});
   db.articulos = db.articulos.map(normalizar);
@@ -159,7 +169,7 @@ async function guardarConfig(cambios) {
 const ETIQUETAS = { disponible: "Disponible", bajo: "Stock bajo", agotado: "Agotado" };
 const INVENTARIOS = { telefonos: "Tienda", piezas: "Piezas" };
 function calcularEstado(cantidad, minimo) {
-  if (cantidad === 0) return "agotado";
+  if (cantidad <= 0) return "agotado";
   return cantidad <= minimo ? "bajo" : "disponible";
 }
 // Completa los campos que no existian en versiones anteriores y recalcula el estado
@@ -192,7 +202,7 @@ function moverStock(cambios, motivo) {
       costo: c.costo ?? base.costo,
       imeis: [...base.imeis.filter((i) => !quitar.has(i.imei)), ...(c.poner || []).map((imei) => ({ imei }))],
     });
-    if (n.cantidad < 0) throw new Error("No hay stock suficiente de " + nombreCompleto(base) + ".");
+    if (n.cantidad < 0 && c.cantidad < 0) throw new Error("No hay stock suficiente de " + nombreCompleto(base) + ".");
     nuevos.set(c.id, n);
     movimientos.push({
       id: nuevoId() + movimientos.length, fecha: ahoraISO(), articuloId: c.id, nombre: nombreCompleto(base),
@@ -236,9 +246,10 @@ function comisionItem(v, i) {
   return { pct, ganancia, comision: Math.round(Math.max(0, ganancia) * pct) / 100 }; // sin ganancia: 0
 }
 const comisionVenta = (v) => sumar(v.items, (i) => comisionItem(v, i)?.comision);
-const numeroFactura = (v) => (v.inventario === "piezas" ? "P-" : "") + String(v.numero).padStart(6, "0"); // 7 -> "000007"
+const numeroFactura = (v) => (v.inventario === "piezas" ? "P-" : v.serie ? v.serie + "-" : "") + String(v.numero).padStart(6, "0"); // 7 -> "000007"
+// Cada equipo lleva su propia cuenta, con su letra: asi dos equipos sin internet no repiten un numero
 const siguiente = (tabla, campoNumero, filtro = () => true) =>
-  db[tabla].filter(filtro).reduce((mayor, r) => Math.max(mayor, r[campoNumero] || 0), 0) + 1;
+  db[tabla].filter((r) => (r.serie || "") === serieEquipo() && filtro(r)).reduce((mayor, r) => Math.max(mayor, r[campoNumero] || 0), 0) + 1;
 
 // ----- Reglas de las reparaciones -----
 const ESTADOS_ORDEN = [
@@ -247,7 +258,8 @@ const ESTADOS_ORDEN = [
 ];
 const estadoOrden = (id) => ESTADOS_ORDEN.find((e) => e[0] === id) || ESTADOS_ORDEN[0];
 const enTaller = (o) => o.estado !== "entregado" && o.estado !== "cancelado";
-const folio = (o) => "R-" + String(o.folio).padStart(5, "0");
+const conSerie = () => (serieEquipo() ? { serie: serieEquipo() } : {});
+const folio = (o) => "R-" + (o.serie || "") + String(o.folio).padStart(5, "0");
 const equipoTexto = (o) => [o.marca, o.modelo].filter(Boolean).join(" ") || "equipo";
 const pagadoOrden = (o) => sumar(o.pagos || [], (p) => p.monto);
 const saldoOrden = (o) => (o.estado === "cancelado" ? 0 : Math.max(0, r2(o.precio - pagadoOrden(o))));
@@ -273,7 +285,7 @@ function deudas() {
 // Sin un dueño con PIN, la app funciona abierta como siempre. Con PIN, cada quien entra con su nombre.
 let usuario = null;
 const usuarioNombre = () => (usuario ? usuario.nombre : "");
-const hayAcceso = () => db.equipo.some((e) => e.rol === "dueño" && e.pin && e.activo !== false);
+const hayAcceso = () => !!sesion || db.equipo.some((e) => e.rol === "dueño" && e.pin && e.activo !== false);
 // Permisos especiales que no son una pantalla: costos, editar, anular, clave
 function puede(permiso) {
   if (!hayAcceso()) return true;
@@ -330,6 +342,7 @@ function leerLista(clave) {
 }
 
 async function migrar() {
+  if (sesion) return null; // la base de la nube no hereda datos viejos sola
   if (await leer("meta", "migracion")) return null;
   const tel = await leerBaseVieja("inventario_bd");
   const pie = await leerBaseVieja("piezas_bd");

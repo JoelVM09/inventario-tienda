@@ -109,7 +109,7 @@ function dibujarCliente(cont, id) {
     const listaVentas = h("div", { clase: "lista" });
     const listaOrdenes = h("div", { clase: "lista" });
     listaPorPartes(listaVentas, x.ventas.sort((a, b) => Date.parse(b.fecha) - Date.parse(a.fecha)), fichaVenta, "Sin compras.", 10);
-    listaPorPartes(listaOrdenes, x.ordenes.sort((a, b) => b.folio - a.folio), tarjetaOrden, "Sin reparaciones.", 10);
+    listaPorPartes(listaOrdenes, x.ordenes.sort((a, b) => Date.parse(b.fecha) - Date.parse(a.fecha)), tarjetaOrden, "Sin reparaciones.", 10);
     rellenar(cont, 
       h("a", { clase: "volver", href: "#/clientes" }, "\u2190 Clientes"),
       h("header", { clase: "orden-cabeza" }, h("div", null, h("h2", null, c.nombre), h("p", null, [c.telefono, c.correo, c.direccion].filter(Boolean).join(", ") || "Sin datos de contacto")), pastilla(...CLASES[x.clase])),

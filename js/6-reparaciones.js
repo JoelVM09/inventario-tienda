@@ -31,7 +31,7 @@ VISTAS.reparaciones = {
       const lugar = estados.scrollLeft;
       estados.replaceChildren(chip("taller", "En el taller", ""), ...ESTADOS_ORDEN.map(([e, n, c]) => chip(e, n, c)), chip("atrasadas", "Atrasadas", "rojo"), chip("olvidadas", "Sin retirar", "ambar"), chip("todas", "Todas", "gris"));
       estados.scrollLeft = lugar;
-      listaPorPartes(caja, db.ordenes.filter((o) => (f.texto ? true : pasa(o, f.ver)) && coincide(f.texto, textoOrden(o))).sort((a, b) => b.folio - a.folio), tarjetaOrden,
+      listaPorPartes(caja, db.ordenes.filter((o) => (f.texto ? true : pasa(o, f.ver)) && coincide(f.texto, textoOrden(o))).sort((a, b) => Date.parse(b.fecha) - Date.parse(a.fecha)), tarjetaOrden,
         db.ordenes.length === 0 ? "Todavia no hay reparaciones. Usa Recibir equipo para registrar la primera." : "No hay ordenes aqui.");
     };
     texto.addEventListener("input", esperar(() => { f.texto = texto.value; pintar(); }));
@@ -117,7 +117,7 @@ function editarOrden(o, inicial = {}) {
         h("div", { clase: "campo" }, h("span", null, "Accesorios que dejo"), h("div", { clase: "marcas" }, ACCESORIOS.map((x, n) => marca("acc" + n, x, a.accesorios.includes(x)))),
           entrada("accOtros", a.accesorios.filter((x) => !ACCESORIOS.includes(x)).join(", "), { placeholder: "Otros accesorios" }))),
       !o && seccion("Fotos del equipo", botonesFoto(async (archivo) => { fotos.push(await reducirImagen(archivo, 1000, 0.7)); pintarFotos(); }, true), vistas),
-      verClave && seccion("Clave del telefono", h("p", { clase: "nota" }, "Solo la ven el tecnico y el dueño. Se borra al entregar y no va en los respaldos."),
+      verClave && seccion("Clave del telefono", h("p", { clase: "nota" }, sesion ? "Se queda solo en este equipo: no sube a la nube ni va en los respaldos. Se borra al entregar." : "Solo la ven el tecnico y el dueño. Se borra al entregar y no va en los respaldos."),
         campo("PIN o contraseña", entrada("pin", clave.pin, { maxlength: 40 })), campoPatron(clave.patron)),
       h("details", { clase: "mas-datos" }, h("summary", null, "Pruebas al recibir (camara, microfono, carga, señal...)"), camposPruebas("rec", a.pruebasEntrada)),
       seccion("Trabajo y precio",
@@ -155,7 +155,7 @@ function editarOrden(o, inicial = {}) {
       } else {
         const idFotos = fotos.map(() => nuevoId());
         orden = conHistorial({
-          id: nuevoId(), folio: siguiente("ordenes", "folio"), fecha: ahoraISO(), estado: "recibido", piezas: [], fotos: idFotos, firma: firma.leer(), garantiaDe: a.garantiaDe || "",
+          id: nuevoId(), folio: siguiente("ordenes", "folio"), ...conSerie(), fecha: ahoraISO(), estado: "recibido", piezas: [], fotos: idFotos, firma: firma.leer(), garantiaDe: a.garantiaDe || "",
           pagos: anticipo > 0 ? [{ fecha: ahoraISO(), monto: anticipo, metodo: d.metodo }] : [], ...datos,
         }, "Equipo recibido" + (anticipo > 0 ? " con anticipo de " + moneda(anticipo) : ""));
         if (fotos.length) cambios.fotos = fotos.map((data, n) => ({ id: idFotos[n], data, ordenId: orden.id, momento: "Al recibir", fecha: ahoraISO() }));
@@ -175,9 +175,9 @@ function dibujarOrden(cont, id) {
     if (!o) return rellenar(cont, h("p", { clase: "vacio" }, "Esta orden no existe."), h("a", { href: "#/reparaciones" }, "Volver a reparaciones"));
     const e = estadoOrden(o.estado);
     const cambiar = async (cambios, nota, extra = {}) => { await guardar({ ordenes: [conHistorial(buscar("ordenes", id), nota, cambios)], ...extra }); refrescar(); };
-    const anteriores = db.ordenes.filter((x) => x.folio < o.folio && o.imei && x.imei === o.imei).sort((a, b) => b.folio - a.folio);
+    const anteriores = db.ordenes.filter((x) => x.id !== o.id && Date.parse(x.fecha) < Date.parse(o.fecha) && o.imei && x.imei === o.imei).sort((a, b) => Date.parse(b.fecha) - Date.parse(a.fecha));
     const galeria = h("div", { clase: "fotos" });
-    Promise.all((o.fotos || []).map((f) => leer("fotos", f))).then((fotos) => galeria.replaceChildren(...fotos.filter(Boolean).map((f) =>
+    Promise.all((o.fotos || []).map(leerFoto)).then((fotos) => galeria.replaceChildren(...fotos.filter((f) => f?.data).map((f) =>
       h("figure", null, h("img", { src: f.data, alt: f.momento, loading: "lazy", onclick: () => verFoto(f.data, folio(o) + ": " + f.momento) }), h("figcaption", null, f.momento)))));
     const clave = o.clave && [o.clave.pin && "PIN: " + o.clave.pin, o.clave.patron && "Patron: " + o.clave.patron].filter(Boolean).join(". ");
     const claveVista = h("strong", null, "\u2022\u2022\u2022\u2022");
@@ -209,6 +209,7 @@ function dibujarOrden(cont, id) {
             info("Accesorios", (o.accesorios || []).join(", ") || "Ninguno"), info("Prometido", o.fechaPrometida && formatoDia(o.fechaPrometida)),
             info("Entregado", o.fechaEntrega && formatoFecha(o.fechaEntrega)), info("Garantia", o.fechaEntrega && o.garantiaDias ? "hasta " + formatoDia(sumarDias(o.fechaEntrega, o.garantiaDias)) : o.garantiaDias && o.garantiaDias + " dias"),
             o.garantiaDe && buscar("ordenes", o.garantiaDe) && h("p", null, h("span", null, "Garantia de"), h("a", { href: "#/reparaciones/" + o.garantiaDe }, folio(buscar("ordenes", o.garantiaDe)))),
+            !clave && o.conClave && enTaller(o) && puede("clave") && h("p", null, h("span", null, "Clave"), h("b", null, "Esta en el equipo donde se anoto")),
             clave && puede("clave") && h("p", null, h("span", null, "Clave"), claveVista, boton("Ver", "enlace", (ev) => { claveVista.textContent = clave; ev.currentTarget.remove(); })))),
         h("section", { clase: "ficha" }, h("h3", null, "Precio y pagos"),
           h("div", { clase: "cuentas" }, h("p", null, "Precio al cliente", h("b", null, moneda(o.precio))),

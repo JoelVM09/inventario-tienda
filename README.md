@@ -1,6 +1,6 @@
 # VM Movil
 
-App de inventario, caja y reparaciones para una tienda de celulares. Funciona en el navegador, se instala como app y sirve sin internet. No necesita servidor.
+App de inventario, caja y reparaciones para una tienda de celulares. Funciona en el navegador, se instala como app y sirve sin internet. Con una cuenta de la tienda, varios equipos comparten los mismos datos (Supabase).
 
 ## Que puede hacer
 
@@ -16,7 +16,7 @@ App de inventario, caja y reparaciones para una tienda de celulares. Funciona en
 - **Notas** con formato, para imprimir o abrir en Word
 - **Reportes** con ganancia real y Excel, y **comisiones** de vendedores y tecnicos
 - **WhatsApp:** abre el mensaje ya escrito (equipo listo, recordatorio, cobro, recibo)
-- **Equipo con PIN** y permisos para dueño, vendedor y tecnico
+- **Nube:** mismos datos en varios equipos, con cuenta y permisos para dueño, vendedor y tecnico
 - **Respaldos** automaticos y manuales
 
 ## Como usarlo
@@ -25,13 +25,23 @@ Abre `index.html` en el navegador, o usa la version publicada en GitHub Pages.
 
 ## Importante: donde se guardan los datos
 
-Los datos viven **dentro del navegador de cada aparato**. No se comparten entre equipos, y se pierden si se borran los datos del navegador. En Ajustes, Respaldos:
+Cada equipo guarda su copia y la sincroniza con la nube. Sin internet se sigue trabajando, y los cambios suben al volver la conexion (el estado se ve arriba: "Al dia" o "por subir"). Las claves de los telefonos en reparacion **no** suben: se quedan en el equipo donde se anotaron.
+
+Los respaldos siguen haciendo falta, porque el plan gratis de Supabase no los hace. En Ajustes, Respaldos:
 
 - **Descargar respaldo:** guarda todo en un archivo.
 - **Elegir carpeta** (Chrome o Edge en computadora): guarda un archivo por dia. Si eliges la carpeta de Google Drive, se sube sola a la nube.
 - **Copias internas:** para deshacer un error. No protegen si se pierde el aparato.
 
 No subas los respaldos a un repositorio publico: tienen los datos de tus clientes.
+
+## Cuentas
+
+Nadie puede registrarse solo. Cada persona entra la primera vez con un codigo de un solo uso (vence en 7 dias) y pone su propia contraseña.
+
+- **Dueño:** quien administra Supabase abre el SQL Editor del proyecto y ejecuta `select private.codigo_dueno('Nombre del dueño');`. El mismo comando da un codigo nuevo si el dueño olvida la contraseña.
+- **Empleados:** el dueño los agrega en Ajustes, Equipo y permisos, y toca Codigo.
+- **Si alguien se va:** el dueño toca Editar y desmarca "Trabaja aqui actualmente".
 
 ## Archivos
 
@@ -42,7 +52,9 @@ No subas los respaldos a un repositorio publico: tienen los datos de tus cliente
 | `js/1-util.js` | Herramientas: ventanas, formularios, fechas, Excel, codigo de barras, firma |
 | `js/2-datos.js` | Base de datos, configuracion y reglas de negocio |
 | `js/3-inventario.js` a `js/11-ajustes.js` | Una pantalla o grupo de pantallas por archivo |
-| `js/12-app.js` | Panel, menu y arranque |
+| `js/12-nube.js` | Cuentas y sincronizacion |
+| `js/13-app.js` | Panel, menu y arranque |
+| `supabase/` | Tablas, permisos y funcion de cuentas que corren en la nube |
 | `sw.js`, `manifest.json` | App instalable y uso sin internet |
 | `logo.jpeg`, `icon-*.png`, `apple-touch-icon.png` | Logo e iconos |
 

@@ -2,7 +2,7 @@
 
 let caraCompras = "ordenes";
 const totalCompra = (c) => sumar(c.items, (i) => i.costo * i.cantidad);
-const numeroCompra = (c) => "C-" + String(c.numero).padStart(4, "0");
+const numeroCompra = (c) => "C-" + (c.serie || "") + String(c.numero).padStart(4, "0");
 const ESTADOS_COMPRA = { pendiente: ["Pendiente", "ambar"], recibida: ["Recibida", "verde"], cancelada: ["Cancelada", "gris"] };
 
 VISTAS.compras = {
@@ -13,7 +13,7 @@ VISTAS.compras = {
     const pintar = () => {
       if (caraCompras === "ordenes") {
         acciones.replaceChildren(boton("+ Nueva orden", "", () => editarCompra()), boton("Pedir lo que falta", "secundario", pedirFaltantes));
-        listaPorPartes(caja, [...db.compras].sort((a, b) => b.numero - a.numero), (c) => {
+        listaPorPartes(caja, [...db.compras].sort((a, b) => Date.parse(b.fecha) - Date.parse(a.fecha)), (c) => {
           const p = buscar("proveedores", c.proveedorId);
           return h("article", { clase: "ficha" },
             h("div", { clase: "ficha-cabeza" }, h("div", null, h("strong", null, p?.nombre || c.proveedor), h("small", null, numeroCompra(c) + ", " + formatoDia(c.fecha))), pastilla(...ESTADOS_COMPRA[c.estado])),
@@ -74,7 +74,7 @@ async function editarCompra(c, itemsIniciales) {
       }), h("p", { clase: "nota" }, "Si el articulo es nuevo, crealo antes en Inventario con cantidad 0."), campo("Nota", entrada("nota", c?.nota))],
     async alGuardar(d) {
       if (items.length === 0) { await avisar("Agrega al menos un articulo."); return false; }
-      await guardar({ compras: [{ ...(c || { id: nuevoId(), numero: siguiente("compras", "numero"), fecha: ahoraISO(), estado: "pendiente" }), ...d, proveedor: buscar("proveedores", d.proveedorId)?.nombre || "", items }] });
+      await guardar({ compras: [{ ...(c || { id: nuevoId(), numero: siguiente("compras", "numero"), ...conSerie(), fecha: ahoraISO(), estado: "pendiente" }), ...d, proveedor: buscar("proveedores", d.proveedorId)?.nombre || "", items }] });
       refrescar();
     },
   });

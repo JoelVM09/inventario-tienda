@@ -50,6 +50,7 @@ let ultimoRespaldado = 0;
 let respaldando = false;
 async function respaldoAutomatico(forzar = false) {
   const cada = cfg.respaldo.cada;
+  if (sesion && usuario?.rol !== "dueño") return; // los demas no ven todo: su copia saldria incompleta
   if (respaldando || (cada === "nunca" && !forzar)) return;
   respaldando = true;
   try {
@@ -84,7 +85,7 @@ const esImagen = (x) => x === undefined || x === "" || (typeof x === "string" &&
 const esLista = (x, fn = () => true) => x === undefined || (Array.isArray(x) && x.every((y) => y !== null && y !== undefined && fn(y)));
 const obligatorio = (x, fn) => x !== undefined && fn(x);
 const REVISAR = {
-  articulos: (a) => obligatorio(a.nombre, esTexto) && Number.isInteger(a.cantidad) && a.cantidad >= 0 && obligatorio(a.precio, esPositivo) && esPositivo(a.costo) && (a.minimo === undefined || (Number.isInteger(a.minimo) && a.minimo >= 0)) &&
+  articulos: (a) => obligatorio(a.nombre, esTexto) && Number.isInteger(a.cantidad) && obligatorio(a.precio, esPositivo) && esPositivo(a.costo) && (a.minimo === undefined || (Number.isInteger(a.minimo) && a.minimo >= 0)) &&
     esImagen(a.imagen) && [a.categoria, a.sku, a.ubicacion, a.comentario, a.modelos, a.familia, a.variante, a.condicion, a.origen].every(esTexto) && esPositivo(a.garantiaDias) && esLista(a.imeis, (i) => typeof i.imei === "string") && [undefined, "telefonos", "piezas"].includes(a.inventario),
   ventas: (v) => obligatorio(v.fecha, esFecha) && v.fecha !== "" && obligatorio(v.total, esPositivo) && [v.cliente, v.vendedor, v.metodo, v.clienteId].every(esTexto) && (v.numero === undefined || (Number.isInteger(v.numero) && v.numero > 0)) && esPositivo(v.comisionPct) &&
     [v.fechaPagado, v.fechaAnulacion, v.comisionPagada].every(esFecha) && esLista(v.abonos, (p) => obligatorio(p.monto, esPositivo) && esFecha(p.fecha)) && esLista(v.devoluciones, (d) => obligatorio(d.monto, esPositivo) && obligatorio(d.reembolso, esPositivo)) &&
@@ -152,6 +153,7 @@ async function importarRespaldo(archivo) {
   const como = await preguntar("Usar respaldo", [h("p", { clase: "texto" }, "Trae " + r.texto + hecho + "."),
     h("p", { clase: "texto" }, "Combinar: agrega lo que falta, y lo que ya existe queda como estaba en el respaldo (incluida su cantidad)."),
     !r.viejo && h("p", { clase: "texto" }, "Reemplazar: borra lo que hay ahora y deja la app igual al respaldo."),
+    sesion && h("p", { clase: "nota-aviso" }, icono("alerta"), "Esto cambia los datos de TODOS los equipos conectados a la nube."),
     h("p", { clase: "nota" }, "En los dos casos se guarda antes una copia interna, por si quieres volver atras.")],
   [["Combinar", "", "combinar"], ...(r.viejo ? [] : [["Reemplazar todo", "rojo", "reemplazar"]]), ["Cancelar", "secundario", null]]);
   if (!como) return;
@@ -162,7 +164,12 @@ async function aplicarRespaldo(r, reemplazar) {
   try {
     await guardarCopia(reemplazar ? "Antes de restaurar" : "Antes de importar");
     conservarSecretos(r.tablas);
-    if (reemplazar) {
+    if (reemplazar && sesion) { // en la nube el cambio va por el mismo camino de siempre, y llega a todos los equipos
+      const nuevas = { ...r.tablas, equipo: (r.tablas.equipo || []).filter((e) => !db.equipo.some((x) => x.id === e.id || simple(x.nombre) === simple(e.nombre))) };
+      const borrar = Object.fromEntries(TABLAS.filter((t) => t !== "equipo").map((t) => { const ids = new Set((nuevas[t] || []).map((x) => x.id)); return [t, db[t].filter((x) => !ids.has(x.id)).map((x) => x.id)]; }));
+      await guardar(nuevas, borrar);
+      if (r.config) await guardarConfig(r.config);
+    } else if (reemplazar) {
       const tablas = [...TABLAS, ...(r.tablas.fotos ? ["fotos"] : []), "meta"];
       await transaccion(tablas, (almacen) => { // todo o nada: si algo falla, lo que habia no se borra
         for (const t of tablas) {
@@ -255,6 +262,7 @@ function entrar(persona) {
   sessionStorage.setItem("vm_usuario", persona.id);
 }
 function salir() {
+  if (sesion) return salirNube();
   usuario = null;
   sessionStorage.removeItem("vm_usuario");
   arrancarSesion();
@@ -307,6 +315,19 @@ function pantallaEntrada() {
 const PERMISOS = [["caja", "Vender en la caja"], ["ventas", "Ver ventas y cobrar fiados"], ["reparaciones", "Reparaciones"], ["clientes", "Clientes"], ["turno", "Abrir y cerrar caja, gastos"], ["editar", "Crear y cambiar articulos"],
   ["costos", "Ver costos y ganancias"], ["anular", "Anular ventas"], ["clave", "Ver la clave de los telefonos"], ["compras", "Compras y proveedores"], ["reportes", "Reportes"], ["comisiones", "Comisiones"]];
 
+function bloqueNube(bloque, cuentas, pintar) {
+  if (!sesion) return bloque("Nube", "Conecta la app a la nube para usar los mismos datos en varios equipos. Tus datos de este equipo no se borran.", [boton("Conectar con mi cuenta", "", () => pantallaCuenta({ volver: true }), "nube")]);
+  return bloque("Nube", null, [
+    h("div", { clase: "datos" }, dato("Cuenta", sesion.correo), dato("Ultima sincronizacion", nube.ultima ? formatoFecha(new Date(nube.ultima).toISOString()) : "Todavia no"), dato("Cambios por subir", String(nube.pendientes), nube.pendientes ? "ambar" : "bueno"),
+      dato("Letra de este equipo", serieEquipo() || "Sin letra (principal)")),
+    h("p", { clase: "nota" }, "Cada equipo numera sus facturas con su letra, para que no se repitan aunque vendan sin internet."),
+    h("div", { clase: "acciones" }, boton("Sincronizar ahora", "", async () => { await tocarNube(); pintar(); }, "nube"), !nube.importado && boton("Subir los datos de este equipo", "secundario", async () => {
+      const d = await leerLocal();
+      if (!d?.hay || d.subido) return avisar("Este equipo no tiene datos anteriores para subir.");
+      ofrecerSubida();
+    }))]);
+}
+
 const ajustesAbiertos = new Set(); // recuerda que secciones estaban abiertas
 VISTAS.ajustes = {
   titulo: "Ajustes", ico: "ajustes", permiso: "ajustes",
@@ -336,6 +357,7 @@ VISTAS.ajustes = {
       const espacio = navigator.storage?.estimate ? await navigator.storage.estimate() : null;
       const archivo = h("input", { type: "file", accept: ".json,application/json", clase: "solo-lectores" });
       archivo.addEventListener("change", () => { const f = archivo.files[0]; archivo.value = ""; if (f) importarRespaldo(f); });
+      const cuentas = sesion && navigator.onLine ? await funcionNube("cuentas", {}).catch(() => null) : null;
       const entero = (x, min = 0) => Math.max(min, Math.round(numero(x)));
 
       rellenar(cont,
@@ -344,7 +366,7 @@ VISTAS.ajustes = {
             persistente !== null && dato("Datos protegidos por el navegador", persistente ? "Si" : "No", persistente ? "bueno" : "ambar"), espacio && dato("Espacio usado", (espacio.usage / 1048576).toFixed(1) + " MB")),
           persistente === false && boton("Pedir proteccion de datos", "secundario", async () => { const ok = await navigator.storage.persist(); await avisar(ok ? "Listo: el navegador no borrara estos datos por falta de espacio." : "El navegador no lo permitio por ahora. Suele aceptarlo cuando instalas la app o la usas a menudo."); pintar(); }),
           h("div", { clase: "acciones" }, boton("Descargar respaldo", "", async () => { await exportarRespaldo(); pintar(); }, "nube"), h("label", { clase: "boton secundario" }, archivo, "Usar un respaldo"), boton("Copias internas", "secundario", verCopias)),
-          h("p", { clase: "nota" }, "El respaldo tiene los datos y telefonos de tus clientes: guardalo en un lugar privado. No incluye las claves de los equipos ni los PIN."),
+          h("p", { clase: "nota" }, "El respaldo tiene los datos y telefonos de tus clientes: guardalo en un lugar privado. No incluye las claves de los equipos ni los PIN." + (sesion ? " Trae las fotos que se han visto en este equipo. Aunque uses la nube, sigue haciendo respaldos." : "")),
           hayCarpetas ? h("div", { clase: "campo" }, h("span", null, "Carpeta para el respaldo automatico"), h("p", { clase: "nota" }, carpeta ? "Se guarda en la carpeta " + carpeta.carpeta.name + "." : "Elige una carpeta y la app guarda ahi un archivo por dia. Si eliges la carpeta de Google Drive de tu computadora, se sube sola a la nube."),
             h("div", { clase: "acciones" }, boton(carpeta ? "Cambiar carpeta" : "Elegir carpeta", "secundario", async () => {
               let c;
@@ -369,12 +391,14 @@ VISTAS.ajustes = {
         (d) => ({ negocio: { nombre: d.nombre, lema: d.lema, telefono: d.telefono, rnc: d.rnc, direccion: d.direccion, color: d.color, logo },
           recibo: { papel: d.papel, mensaje: d.mensaje, garantiaVenta: d.garantiaVenta, garantiaReparacion: d.garantiaReparacion, mostrarLogo: d.mostrarLogo, mostrarVendedor: d.mostrarVendedor } })),
 
-        bloque("Equipo y permisos", hayAcceso() ? null : "La app esta abierta para todos. Agrega al dueño con un PIN para que cada quien entre con el suyo.", [
-          h("div", { clase: "lista" }, [...db.equipo].sort(porNombre).map((p) => h("div", { clase: "renglon" }, h("span", null, p.nombre, h("small", null, p.rol + (p.pin ? ", con PIN" : ", sin PIN") + (p.activo === false ? ", ya no trabaja aqui" : ""))), boton("Editar", "secundario", () => editarPersona(p))))),
-          boton("+ Agregar persona", "secundario", () => editarPersona()),
+        bloqueNube(bloque, cuentas, pintar),
+
+        bloque("Equipo y permisos", sesion ? "Cada persona entra con su correo y su contraseña. Agrega a la persona y dale un codigo de acceso." : hayAcceso() ? null : "La app esta abierta para todos. Agrega al dueño con un PIN para que cada quien entre con el suyo.", [
+          h("div", { clase: "lista" }, [...db.equipo].sort(porNombre).map((p) => h("div", { clase: "renglon" }, h("span", null, p.nombre, h("small", null, p.rol + (sesion ? ", " + (cuentas ? cuentas[p.id] || "sin cuenta" : "sin conexion") : p.pin ? ", con PIN" : ", sin PIN") + (p.activo === false ? ", ya no trabaja aqui" : ""))), sesion && p.activo !== false && boton("Codigo", "secundario", () => darCodigo(p, !!cuentas?.[p.id])), boton("Editar", "secundario", () => (sesion ? editarPersonaNube(p) : editarPersona(p)))))),
+          boton("+ Agregar persona", "secundario", () => (sesion ? editarPersonaNube() : editarPersona())),
           h("div", { clase: "tabla-permisos" }, h("table", null, h("tr", null, h("th", null, "Puede"), h("th", null, "Vendedor"), h("th", null, "Tecnico")), PERMISOS.map(([id, texto]) => h("tr", null, h("td", null, texto),
             ["vendedor", "tecnico"].map((rol) => h("td", null, h("input", { type: "checkbox", name: rol + "_" + id, checked: cfg.permisos[rol].includes(id), "aria-label": texto + ", " + rol }))))))),
-          h("p", { clase: "nota" }, "El PIN ordena quien ve que en este aparato. No reemplaza el bloqueo de pantalla del telefono o la computadora.")],
+          h("p", { clase: "nota" }, sesion ? "Estos permisos los revisa la nube: quien no puede ver los costos no los recibe en su equipo." : "El PIN ordena quien ve que en este aparato. No reemplaza el bloqueo de pantalla del telefono o la computadora.")],
         (d) => ({ permisos: Object.fromEntries(["vendedor", "tecnico"].map((rol) => [rol, PERMISOS.map((p) => p[0]).filter((p) => d[rol + "_" + p])])) })),
 
         bloque("Comisiones", "Porcentaje de la ganancia. Se aplica a lo nuevo: las ventas ya hechas conservan el suyo. En reparaciones se fija al asignar el tecnico.", [

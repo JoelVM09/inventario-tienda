@@ -14,7 +14,7 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <!-- Pantalla de PIN: solo aparece si el dueño puso uno -->
+  <!-- Pantalla para entrar con la cuenta de la tienda (o con PIN, si no se usa la nube) -->
   <div id="entrada" class="entrada" hidden></div>
 
   <div id="app" class="app" hidden>
@@ -29,6 +29,7 @@
         <a class="marca-movil" href="#/panel"><img class="logo-app" src="logo.jpeg" alt="Ir al panel"></a>
         <h1 id="titulo">Panel</h1>
         <span id="nombre-app" class="nombre-app">VM Movil</span>
+        <button type="button" class="estado-nube" onclick="tocarNube()" hidden></button>
       </header>
       <!-- Aqui se dibuja cada pantalla (ver VISTAS en los archivos de js/) -->
       <main id="vista"></main>
@@ -53,6 +54,7 @@
   <script src="js/9-compat-notas.js"></script>
   <script src="js/10-reportes.js"></script>
   <script src="js/11-ajustes.js"></script>
-  <script src="js/12-app.js"></script>
+  <script src="js/12-nube.js"></script>
+  <script src="js/13-app.js"></script>
 </body>
 </html>
