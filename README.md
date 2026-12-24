@@ -12,7 +12,7 @@ App de inventario, caja y reparaciones para una tienda de celulares. Funciona en
 - **Reparaciones:** ingreso con IMEI, falla, fotos, accesorios, pruebas, clave, firma y anticipo; estados, piezas del inventario, historial, entrega y garantia
 - **Clientes:** historial, clasificacion, notas y recordatorios
 - **Compras:** proveedores, ordenes de compra y recepcion de mercancia
-- **Compatibilidad:** que covers, protectores y piezas comparten varios modelos
+- **Compatibilidad:** que covers, protectores y piezas comparten varios modelos, con una lista sugerida de iPhone, Samsung, Xiaomi, Motorola, Tecno e Infinix para ir probando
 - **Notas** con formato, para imprimir o abrir en Word
 - **Reportes** con ganancia real y Excel, y **comisiones** de vendedores y tecnicos
 - **WhatsApp:** abre el mensaje ya escrito (equipo listo, recordatorio, cobro, recibo)
@@ -54,6 +54,7 @@ Nadie puede registrarse solo. Cada persona entra la primera vez con un codigo de
 | `js/3-inventario.js` a `js/11-ajustes.js` | Una pantalla o grupo de pantallas por archivo |
 | `js/12-nube.js` | Cuentas y sincronizacion |
 | `js/13-app.js` | Panel, menu y arranque |
+| `js/14-lista-compat.js` | Lista sugerida de compatibilidad |
 | `supabase/` | Tablas, permisos y funcion de cuentas que corren en la nube |
 | `sw.js`, `manifest.json` | App instalable y uso sin internet |
 | `logo.jpeg`, `icon-*.png`, `apple-touch-icon.png` | Logo e iconos |

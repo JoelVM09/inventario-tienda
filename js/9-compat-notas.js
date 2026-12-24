@@ -1,28 +1,52 @@
 // ===== 9. COMPATIBILIDAD (covers, protectores y piezas) y NOTAS =====
 
 const TIPOS_COMPAT = ["Cover", "Protector", "Pieza", "Otro"];
-// Lista inicial con equivalencias conocidas de iPhone. Es un punto de partida: verifica con el producto en la mano.
-const COMPAT_INICIAL = [
-  ["Protector", ["iPhone 7", "iPhone 8", "iPhone SE 2020", "iPhone SE 2022"]], ["Protector", ["iPhone 7 Plus", "iPhone 8 Plus"]],
-  ["Protector", ["iPhone X", "iPhone XS", "iPhone 11 Pro"]], ["Protector", ["iPhone XR", "iPhone 11"]], ["Protector", ["iPhone XS Max", "iPhone 11 Pro Max"]],
-  ["Protector", ["iPhone 12", "iPhone 12 Pro"]], ["Protector", ["iPhone 13", "iPhone 13 Pro", "iPhone 14"]], ["Protector", ["iPhone 13 Pro Max", "iPhone 14 Plus"]],
-  ["Cover", ["iPhone 7", "iPhone 8", "iPhone SE 2020", "iPhone SE 2022"]], ["Cover", ["iPhone 7 Plus", "iPhone 8 Plus"]], ["Cover", ["iPhone X", "iPhone XS"]], ["Cover", ["iPhone 12", "iPhone 12 Pro"]],
-];
-
-const claveModelo = (t) => simple(t).replace(/[^a-z0-9+]+/g, " ").trim();
+// "Samsung Galaxy A15" y "Samsung A15" son lo mismo, igual que "Motorola G24" y "Moto G24" o "Xiaomi Redmi 13C" y "Redmi 13C"
+const claveModelo = (t) => simple(t).replace(/[^a-z0-9+]+/g, " ").trim()
+  .replace(/\b(samsung )?galaxy /g, "samsung ").replace(/\bmotorola( moto)?\b/g, "moto").replace(/\bxiaomi (?=redmi|poco)/g, "");
+// "A15" basta para encontrar "Samsung A15" (pero no "Samsung A15 Pro")
+const esModelo = (modelo, clave) => {
+  const m = claveModelo(modelo);
+  return m === clave || (/[a-z]/.test(clave) && /\d/.test(clave) && m.endsWith(" " + clave));
+};
 // El articulo sirve para ese modelo? Usa el campo "Modelos compatibles"; si esta vacio, mira el nombre.
 // Cuida que "iPhone 11" no encuentre "iPhone 11 Pro Max".
 function sirvePara(a, modelo) {
   const m = claveModelo(modelo);
   if (!m) return false;
-  if (a.modelos) return separarComas(a.modelos).some((x) => claveModelo(x) === m);
+  if (a.modelos) return separarComas(a.modelos).some((x) => esModelo(x, m));
   const seguro = m.replace(/[+]/g, "\\+");
-  return new RegExp("(^| )" + seguro + "(?! (pro|max|plus|mini|ultra|lite|fe|note|se|air|prime|neo|edge)( |$))( |$)").test(claveModelo(a.nombre + " " + a.variante));
+  return new RegExp("(^| )" + seguro + "(?! (pro|max|plus|mini|ultra|lite|fe|note|se|air|prime|neo|edge|power|hd|turbo)( |$))( |$)").test(claveModelo(a.nombre + " " + a.variante));
 }
 function tipoArticulo(a) {
   if (a.inventario === "piezas") return "Pieza";
   const t = simple(a.categoria + " " + a.nombre);
   return /protector|cristal|vidrio|mica|templado|ceramic/.test(t) ? "Protector" : /cover|funda|forro|case|carcasa/.test(t) ? "Cover" : "Otro";
+}
+
+// Grupos de la lista sugerida que todavia no estan en la app. El id es fijo: dos equipos pueden cargarla sin duplicar nada.
+function compatPorCargar() {
+  const nuevos = [];
+  for (const [tipo, grupos] of Object.entries(COMPAT_SUGERIDA)) for (const [texto, fuentes, nota] of grupos) {
+    const modelos = separarComas(texto);
+    const id = "sug-" + claveModelo(tipo + " " + modelos[0] + " " + modelos[1]).replace(/\+/g, "mas").replace(/ /g, "-");
+    if (buscar("compat", id) || db.compat.some((c) => c.tipo === tipo && modelos.every((m) => c.modelos.some((x) => claveModelo(x) === claveModelo(m))))) continue;
+    nuevos.push({ id, tipo, modelos, nota: nota || "", verificado: false, fuentes });
+  }
+  return nuevos;
+}
+// Lo probaron y no sirve: se quita un modelo o se descarta el grupo entero (se guarda como descartado para que no vuelva a salir)
+async function noSirve(c) {
+  let quitar = "";
+  if (c.modelos.length > 2) {
+    const cual = lista("cual", [["", "Ninguno: descartar todo el grupo"], ...c.modelos.map((m) => [m, "Solo quitar " + m])], c.modelos[0]);
+    quitar = await preguntar("No sirve", campo("Cual modelo no comparte con los demas?", cual), [["Guardar", "", () => cual.value], ["Cancelar", "secundario", null]]);
+    if (quitar === null) return;
+  }
+  const actual = buscar("compat", c.id);
+  if (!actual) return;
+  await guardar({ compat: [quitar ? { ...actual, modelos: actual.modelos.filter((m) => m !== quitar) } : { ...actual, descartado: true, verificado: false }] });
+  mostrarAviso(quitar ? quitar + " se quito de este grupo" : "Descartado. Lo encuentras en la pestaña No sirve");
 }
 
 const filtroCompat = { texto: "", tipo: "todos" };
@@ -36,42 +60,58 @@ VISTAS.compat = {
     const pintar = () => {
       modelos.replaceChildren(...[...new Set([...db.compat.flatMap((c) => c.modelos), ...db.articulos.flatMap((a) => separarComas(a.modelos))])].sort((a, b) => a.localeCompare(b, "es", { numeric: true })).map((m) => h("option", { value: m })));
       const clave = claveModelo(f.texto);
-      const grupos = db.compat.filter((c) => (f.tipo === "todos" || c.tipo === f.tipo) && (!clave || c.modelos.some((m) => claveModelo(m).includes(clave))));
+      const descartados = f.tipo === "descartado";
+      const vivos = db.compat.filter((c) => !!c.descartado === descartados && (descartados || f.tipo === "todos" || c.tipo === f.tipo));
+      const con = (k) => vivos.filter((c) => !k || c.modelos.some((m) => claveModelo(m).includes(k)));
+      let grupos = con(clave);
+      // "A15 5G" tambien encuentra "Samsung A15", que aplica a 4G y 5G
+      const corta = clave.replace(/ [45]g$/, "");
+      if (grupos.length === 0 && corta !== clave) grupos = con(corta).filter((c) => c.modelos.some((m) => esModelo(m, corta)));
       // con el modelo exacto, los grupos que solo se parecen van al final
-      const exacto = (c) => c.modelos.some((m) => claveModelo(m) === clave);
-      grupos.sort((a, b) => exacto(b) - exacto(a) || a.modelos[0].localeCompare(b.modelos[0], "es", { numeric: true }) || a.tipo.localeCompare(b.tipo));
+      const exacto = (c) => c.modelos.some((m) => esModelo(m, clave) || esModelo(m, corta));
+      grupos.sort((a, b) => exacto(b) - exacto(a) || !!b.verificado - !!a.verificado || a.modelos[0].localeCompare(b.modelos[0], "es", { numeric: true }) || a.tipo.localeCompare(b.tipo));
 
       const tienes = [];
-      if (clave) for (const a of db.articulos) {
+      if (clave && !descartados) for (const a of db.articulos) {
         const tipo = tipoArticulo(a);
         if (f.tipo !== "todos" && tipo !== f.tipo) continue;
         if (sirvePara(a, clave)) { tienes.push([a, "Hecho para este modelo"]); continue; }
-        const g = db.compat.find((c) => c.tipo === tipo && exacto(c) && c.modelos.some((m) => claveModelo(m) !== clave && sirvePara(a, m)));
-        if (g) tienes.push([a, "Sirve por ser compatible con " + g.modelos.find((m) => claveModelo(m) !== clave && sirvePara(a, m)) + (g.verificado ? "" : " (sin verificar)")]);
+        const otro = (c) => c.modelos.find((m) => !esModelo(m, clave) && sirvePara(a, m));
+        const sirven = db.compat.filter((c) => !c.descartado && c.tipo === tipo && c.modelos.some((m) => esModelo(m, clave)) && otro(c));
+        const g = sirven.find((c) => c.verificado) || sirven[0];
+        if (g) tienes.push([a, (g.verificado ? "Sirve por ser compatible con " : "Podria servir, es de ") + otro(g) + (g.verificado ? "" : " (sin verificar)")]);
       }
       tienes.sort((x, y) => (y[0].cantidad > 0) - (x[0].cantidad > 0) || porNombre(x[0], y[0]));
       const listaTienes = h("div", { clase: "lista" });
       const listaGrupos = h("div", { clase: "rejilla" });
-      caja.replaceChildren(...(clave ? [h("h2", null, "En tu inventario"), listaTienes] : []), h("h2", null, "Modelos que comparten"), listaGrupos);
+      caja.replaceChildren(...(clave && !descartados ? [h("h2", null, "En tu inventario"), listaTienes] : []), h("h2", null, descartados ? "Probados y no sirven" : "Modelos que comparten"), listaGrupos);
       listaPorPartes(listaTienes, tienes, ([a, por]) => h("div", { clase: "renglon" }, foto(a, "mini"),
         h("span", null, nombreCompleto(a), h("small", null, por + (a.ubicacion ? ". Esta en " + a.ubicacion : ""))), h("strong", null, moneda(a.precio)),
         a.cantidad === 0 ? pastilla("Agotado", "rojo") : puede("caja") ? boton("Agregar (" + a.cantidad + ")", "secundario", () => agregarAlCarrito(a)) : pastilla("Quedan " + a.cantidad, "verde")),
       "No tienes articulos registrados para ese modelo. Escribe los modelos en cada articulo para que aparezcan aqui.");
       listaPorPartes(listaGrupos, grupos, (c) => h("article", { clase: "ficha" },
-        h("div", { clase: "ficha-cabeza" }, h("strong", null, c.tipo), pastilla(c.verificado ? "Verificado" : "Sin verificar", c.verificado ? "verde" : "ambar")),
-        h("p", { clase: "pastillas" }, c.modelos.map((m) => pastilla(m, clave && claveModelo(m) === clave ? "azul" : ""))), c.nota && h("small", null, c.nota),
-        h("div", { clase: "acciones" }, !c.verificado && boton("Lo probe y sirve", "secundario", async () => { await guardar({ compat: [{ ...c, verificado: true }] }); pintar(); }), boton("Editar", "secundario", () => editarCompat(c)))),
-      db.compat.length === 0 ? "Todavia no hay grupos. Crea uno con los modelos que comparten cover o protector." : "Ningun grupo coincide.");
+        h("div", { clase: "ficha-cabeza" }, h("strong", null, c.tipo), pastilla(c.descartado ? "No sirve" : c.verificado ? "Verificado" : "Sin verificar", c.descartado ? "rojo" : c.verificado ? "verde" : "ambar")),
+        h("p", { clase: "pastillas" }, c.modelos.map((m) => pastilla(m, clave && (esModelo(m, clave) || esModelo(m, corta)) ? "azul" : ""))),
+        c.fuentes && !c.verificado && !c.descartado && h("small", null, c.fuentes > 1 ? "Lo dicen dos fuentes o mas." : "Lo dice una sola fuente."), c.nota && h("small", null, c.nota),
+        h("div", { clase: "acciones" }, c.descartado && boton("Volver a sugerir", "secundario", async () => { await guardar({ compat: [{ ...c, descartado: false }] }); pintar(); }),
+          !c.verificado && !c.descartado && boton("Lo probe y sirve", "secundario", async () => { await guardar({ compat: [{ ...c, verificado: true }] }); pintar(); }),
+          !c.verificado && !c.descartado && boton("No sirve", "secundario peligro", async () => { await noSirve(c); pintar(); }), boton("Editar", "secundario", () => editarCompat(c)))),
+      descartados && !clave ? "Aqui quedan los que probaste y no sirvieron." : db.compat.length === 0 ? "Todavia no hay grupos. Carga la lista sugerida o crea uno con los modelos que comparten cover o protector." : "Ningun grupo coincide.");
+      const n = compatPorCargar().length;
+      cargar.hidden = n === 0;
+      cargar.textContent = "Cargar lista sugerida (" + n + ")";
     };
+    const cargar = boton("", "secundario", async () => {
+      const nuevos = compatPorCargar();
+      if (!(await confirmar("Agrega " + plural(nuevos.length, "grupo", "grupos") + " de covers y protectores para iPhone, Samsung, Xiaomi, Motorola, Tecno e Infinix.\nEntran como Sin verificar: pruebalos con el producto en la mano y marca si sirven o no.\nLo que ya tienes no se cambia.", "Cargar"))) return;
+      await guardar({ compat: compatPorCargar() });
+      mostrarAviso("Lista cargada");
+      pintar();
+    });
     texto.addEventListener("input", esperar(() => { f.texto = texto.value; pintar(); }));
-    agregar(cont, h("div", { clase: "buscar" }, texto, modelos), pestanas([["todos", "Todo"], ...TIPOS_COMPAT.slice(0, 3).map((t) => [t, t])], f.tipo, (v) => { f.tipo = v; pintar(); }),
+    agregar(cont, h("div", { clase: "buscar" }, texto, modelos), pestanas([["todos", "Todo"], ...TIPOS_COMPAT.slice(0, 3).map((t) => [t, t]), ["descartado", "No sirve"]], f.tipo, (v) => { f.tipo = v; pintar(); }),
       h("div", { clase: "acciones-vista" }, boton("+ Agregar compatibilidad", "", () => editarCompat(null, f.texto)),
-        !db.compat.some((c) => c.inicial) && boton("Cargar lista inicial de iPhone", "secundario", async (ev) => {
-          const b = ev.currentTarget;
-          if (!(await confirmar("Agrega " + COMPAT_INICIAL.length + " grupos conocidos de iPhone, marcados Sin verificar.\nPruebalos con el producto en la mano antes de confiar en ellos.", "Cargar"))) return;
-          await guardar({ compat: COMPAT_INICIAL.map(([tipo, modelos2]) => ({ id: nuevoId(), tipo, modelos: modelos2, nota: "", verificado: false, inicial: true })) });
-          b.remove(); pintar();
-        })), caja);
+        cargar), caja);
     pintar();
     return pintar;
   },
@@ -82,11 +122,12 @@ function editarCompat(c, modelo = "") {
     titulo: c ? "Editar compatibilidad" : "Agregar compatibilidad",
     campos: [campo("Que comparten", lista("tipo", TIPOS_COMPAT, c?.tipo || "Protector")), campo("Modelos", area("modelos", c ? c.modelos.join(", ") : modelo, { required: true, placeholder: "Samsung A15, Samsung A25" }), "Separados por coma."),
       campo("Nota", entrada("nota", c?.nota, { placeholder: "El hueco de la camara queda un poco grande" })), marca("verificado", "Ya lo probe y sirve", c ? c.verificado : true)],
-    extra: c && boton("Eliminar", "secundario peligro", async () => { if (await confirmar("Eliminar este grupo?", "Eliminar", true)) { await guardar({}, { compat: [c.id] }); refrescar(); f.cerrar(); } }),
+    // una sugerencia no se elimina, se descarta: si no, volveria a salir al cargar la lista
+    extra: c && !c.id.startsWith("sug-") && boton("Eliminar", "secundario peligro", async () => { if (await confirmar("Eliminar este grupo?", "Eliminar", true)) { await guardar({}, { compat: [c.id] }); refrescar(); f.cerrar(); } }),
     async alGuardar(d) {
       const modelos = separarComas(d.modelos);
       if (modelos.length < 2) { await avisar("Escribe al menos dos modelos, separados por coma."); return false; }
-      await guardar({ compat: [{ ...(c || { id: nuevoId() }), ...d, modelos }] });
+      await guardar({ compat: [{ ...(c || { id: nuevoId() }), ...d, modelos, ...(c?.descartado && d.verificado && { descartado: false }) }] });
       refrescar();
     },
   });

@@ -15,7 +15,7 @@ App de **inventario, caja y reparaciones** para UNA tienda de celulares. HTML, C
 
 ## Como esta organizado
 
-Los archivos de `js/` se cargan en orden (1 a 13) como scripts normales, no modulos, para que `index.html` abra tambien con doble clic. Comparten el mismo espacio de nombres: no repetir nombres globales.
+Los archivos de `js/` se cargan en orden (1 a 14) como scripts normales, no modulos, para que `index.html` abra tambien con doble clic. Comparten el mismo espacio de nombres: no repetir nombres globales.
 
 - Cada pantalla se registra en `VISTAS.nombre = { titulo, ico, permiso, dibujar(cont, param) }`. `dibujar` devuelve la funcion que la actualiza.
 - La direccion decide la pantalla: `#/reparaciones/ID`. `navegar()` cambia de pantalla y `refrescar()` actualiza la actual.
@@ -61,6 +61,14 @@ Base IndexedDB: `vm_movil_bd` sin nube, y `vm_nube_<cuenta>` para cada cuenta qu
 - La cantidad puede quedar negativa si dos equipos venden la ultima unidad sin internet: el panel avisa.
 - El registro esta cerrado con un disparador en `auth.users`: tampoco se pueden crear usuarios desde el panel de Supabase, solo con codigo.
 - Los cambios de la base van en un archivo nuevo de `supabase/migrations`. La clave `sb_publishable` puede ser publica; la `secret` jamas va en el codigo.
+
+## Lista sugerida de compatibilidad (js/14-lista-compat.js)
+
+- Fuentes (diciembre de 2026): cristales segun la lista del fabricante Mietubl (mietubl.com/News/389.html), combouniversal.com, sandipsarkar.com, magboss.pl y Belkin; covers segun tiendas que venden uno mismo para varios modelos.
+- El numero de cada grupo es cuantas fuentes lo dicen: 2 = dos o mas, 1 = una sola. No poner grupos sin fuente ni piezas.
+- Quedaron fuera por contradicciones: covers A35/A55, A05/A05s, A15/A25, iPhone 15/16 y Redmi 9A/10A.
+- El id sale del tipo y de los dos primeros modelos (`sug-...`): **no cambiar esos dos en un grupo ya publicado**, o volveria a salir como nuevo.
+- Una sugerencia no se borra: se marca `descartado` para que no vuelva a cargarse.
 
 ## Pendiente
 
