@@ -62,7 +62,7 @@ async function editarCompra(c, itemsIniciales) {
   const nuevos = new Map(); // productos creados aqui: se guardan junto con la orden, todo o nada
   const caja = h("div", { clase: "lista" });
   const poner = (a, cantidad, costo) => { items.push({ id: a.id, nombre: nombreCompleto(a), cantidad, costo }); pintar(); caja.dispatchEvent(new Event("input", { bubbles: true })); };
-  const pintar = () => caja.replaceChildren(...items.map((i, n) => h("div", { clase: "renglon" }, h("span", null, i.nombre, nuevos.has(i.id) && h("small", null, "Producto nuevo")),
+  const pintar = () => caja.replaceChildren(...items.map((i, n) => h("div", { clase: "renglon" }, (nuevos.get(i.id) || buscar("articulos", i.id))?.imagen && foto(nuevos.get(i.id) || buscar("articulos", i.id), "mini"), h("span", null, i.nombre, nuevos.has(i.id) && h("small", null, "Producto nuevo")),
     h("input", { type: "number", min: 1, step: 1, value: i.cantidad, "aria-label": "Cantidad de " + i.nombre, onchange: (ev) => { i.cantidad = Math.max(1, Math.round(numero(ev.target.value))); pintar(); } }),
     h("input", { type: "number", min: 0, step: "0.01", value: i.costo, "aria-label": "Costo de " + i.nombre, onchange: (ev) => { i.costo = r2(Math.max(0, numero(ev.target.value))); pintar(); } }),
     boton("Quitar", "secundario", () => { items.splice(n, 1); pintar(); }))), h("p", { clase: "nota" }, "Cantidad y costo de cada unidad. Total: " + moneda(totalCompra({ items }))));
@@ -101,6 +101,12 @@ function productoNuevo(alListo, recienCreados) {
   donde.addEventListener("change", cambiar);
   categoria.required = true;
   cambiar();
+  let imagen = "";
+  const vista = h("div", { clase: "vista" });
+  const pintarFoto = () => {
+    vista.replaceChildren(...(imagen ? [h("img", { src: imagen, alt: "Foto del producto" }), boton("Quitar imagen", "secundario", () => { imagen = ""; pintarFoto(); })] : []));
+    vista.dispatchEvent(new Event("input", { bubbles: true })); // para que avise si se cierra sin guardar
+  };
   formulario({
     titulo: "Producto nuevo", guardar: "Agregar a la orden",
     campos: [
@@ -109,16 +115,17 @@ function productoNuevo(alListo, recienCreados) {
       dos(campo("Cantidad a pedir", entradaEntero("cantidad", 1, { required: true, min: 1 })), campo("Costo de cada uno", entradaDinero("costo", "", { required: true }))),
       dos(campo(textoPrecio, entradaDinero("precio", ""), "Puedes ponerlo despues."), campo("Stock minimo", entradaEntero("minimo", 0))),
       campo("Variante", entrada("variante", "", { maxlength: 60, placeholder: "Negro, 128 GB" })),
+      h("div", { clase: "campo" }, h("span", null, "Foto (opcional)"), botonesFoto(async (archivo) => { imagen = await reducirImagen(archivo); pintarFoto(); }), vista),
       marca("porImei", "Vender por IMEI (telefonos)", false),
       h("p", { clase: "nota" }, "Se crea en el inventario con cantidad 0 al guardar la orden. Las unidades entran cuando la recibas."),
     ],
     async alGuardar(d) {
       const cantidad = Math.max(1, Math.round(numero(d.cantidad)));
-      const nuevo = normalizar({ id: nuevoId(), nombre: d.nombre, inventario: d.inventario, categoria: d.categoria, variante: d.variante, cantidad: 0, minimo: Math.max(0, Math.round(numero(d.minimo))),
+      const nuevo = normalizar({ id: nuevoId(), nombre: d.nombre, inventario: d.inventario, categoria: d.categoria, variante: d.variante, imagen, cantidad: 0, minimo: Math.max(0, Math.round(numero(d.minimo))),
         costo: r2(numero(d.costo)), precio: r2(numero(d.precio)), porImei: d.porImei });
       const igual = [...db.articulos, ...recienCreados].find((a) => a.inventario === nuevo.inventario && simple(nombreCompleto(a)) === simple(nombreCompleto(nuevo)));
       if (igual) {
-        if (!(await confirmar('Ya existe "' + nombreCompleto(igual) + '" en ' + INVENTARIOS[igual.inventario] + ". Se pide ese, sin crear otro.", "Usar el que existe"))) return false;
+        if (!(await confirmar('Ya existe "' + nombreCompleto(igual) + '" en ' + INVENTARIOS[igual.inventario] + ". Se pide ese, sin crear otro." + (imagen ? "\nLa foto que elegiste no se usa: cambiala en Inventario, Editar." : ""), "Usar el que existe"))) return false;
         return alListo(igual, cantidad);
       }
       alListo(nuevo, cantidad);
