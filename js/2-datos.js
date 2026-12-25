@@ -131,10 +131,12 @@ const DEFECTOS = {
   categorias: {
     telefonos: ["Celulares", "Cover", "protectores", "Cargadores", "Cabezas", "Cables", "Audifonos", "Pantallas y repuestos", "Herramientas", "Otros"],
     piezas: ["Pantallas", "Botones", "Flex", "Baterias", "Otros"],
+    consumibles: ["Estaño", "Flux", "Puntas de cautin", "Malla de soldar", "Pinzas", "Agujas", "Limpieza", "Otros"],
   },
   categoriasGasto: ["Alquiler", "Luz", "Internet", "Transporte", "Comida", "Sueldos", "Otros"],
   servicios: ["Cambio de pantalla", "Cambio de bateria", "Puerto de carga", "Desbloqueo", "Software", "Placa", "Otros"],
-  comision: { telefonos: 40, piezas: 50, tecnico: 0 }, // porcentaje de la ganancia; se aplica a lo NUEVO
+  // porcentaje de la ganancia; se aplica a lo NUEVO. instalacion: para el tecnico, por pieza instalada en la caja y por reparacion
+  comision: { telefonos: 40, instalacion: 50 },
   exigirCaja: false,
   avisoAlEntrar: true,
   retiro: { recordar: 7, limite: 30 },     // dias para equipos listos que no han retirado
@@ -167,7 +169,9 @@ async function guardarConfig(cambios) {
 
 // ----- Reglas de los articulos -----
 const ETIQUETAS = { disponible: "Disponible", bajo: "Stock bajo", agotado: "Agotado" };
-const INVENTARIOS = { telefonos: "Tienda", piezas: "Piezas" };
+const INVENTARIOS = { telefonos: "Tienda", piezas: "Piezas", consumibles: "Consumibles" };
+const seVende = (a) => a.inventario !== "consumibles"; // estaño, pinzas, flux... se gastan en el taller, no pasan por la caja
+const nombrePrecio = (inventario) => (inventario === "piezas" ? "Precio con instalacion" : "Precio de venta");
 function calcularEstado(cantidad, minimo) {
   if (cantidad <= 0) return "agotado";
   return cantidad <= minimo ? "bajo" : "disponible";
@@ -246,6 +250,9 @@ function comisionItem(v, i) {
   return { pct, ganancia, comision: Math.round(Math.max(0, ganancia) * pct) / 100 }; // sin ganancia: 0
 }
 const comisionVenta = (v) => sumar(v.items, (i) => comisionItem(v, i)?.comision);
+// La comision de una pieza instalada es del tecnico y se paga aparte de la del vendedor
+const itemPagado = (v, i) => (i.tecnico ? i.comisionPagada : v.comisionPagada);
+const algunaComisionPagada = (v) => !!v.comisionPagada || v.items.some((i) => i.comisionPagada);
 const numeroFactura = (v) => (v.inventario === "piezas" ? "P-" : v.serie ? v.serie + "-" : "") + String(v.numero).padStart(6, "0"); // 7 -> "000007"
 // Cada equipo lleva su propia cuenta, con su letra: asi dos equipos sin internet no repiten un numero
 const siguiente = (tabla, campoNumero, filtro = () => true) =>

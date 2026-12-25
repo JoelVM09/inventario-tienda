@@ -22,7 +22,7 @@ function avisosPendientes() {
   // pasa si dos equipos venden la ultima unidad sin internet
   poner(negativos.length, negativos.length === 1 ? 'Se vendio de mas: "' + nombreCompleto(negativos[0]) + '" quedo en ' + negativos[0].cantidad + ". Cuentalo y corrige." : negativos.length + " articulos quedaron con existencias negativas. Cuentalos y corrige.", "rojo", () => irAInventario({ estado: "agotado" }, negativos[0].inventario));
   if (puede("editar")) for (const inv of Object.keys(INVENTARIOS)) {
-    const cero = db.articulos.filter((a) => a.inventario === inv && (puede("costos") ? sinPrecio(a) : a.precio === 0));
+    const cero = db.articulos.filter((a) => a.inventario === inv && seVende(a) && (puede("costos") ? sinPrecio(a) : a.precio === 0));
     // Un solo articulo: se abre directo. Varios: se ve la lista de los que faltan.
     poner(cero.length, cero.length === 1 ? '"' + nombreCompleto(cero[0]) + '" tiene el precio en $0.00' : cero.length + " articulos de " + INVENTARIOS[inv] + " con el precio en $0.00", "morado",
       () => { irAInventario({ precioCero: true }, inv); if (cero.length === 1) editarArticulo(cero[0]); });

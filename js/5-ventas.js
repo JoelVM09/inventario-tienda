@@ -74,7 +74,7 @@ function verReciboVenta(v) {
     titulo: "Factura No. " + numeroFactura(v), fecha: v.fecha, anulada: v.anulada,
     datos: [["Cliente", v.cliente || "Consumidor final"], cfg.recibo.mostrarVendedor && v.vendedor && ["Vendedor", v.vendedor], v.metodo && ["Pago", nombreMetodo(v.metodo)]],
     filas: v.items.map((i) => [String(i.cantidad),
-      [i.nombre, i.rebaja > 0 && h("small", null, "Rebaja " + moneda(i.rebaja) + " c/u"), i.imeis && h("small", null, "IMEI " + i.imeis.join(", ")),
+      [i.nombre, i.tecnico && h("small", null, "Incluye instalacion"), i.rebaja > 0 && h("small", null, "Rebaja " + moneda(i.rebaja) + " c/u"), i.imeis && h("small", null, "IMEI " + i.imeis.join(", ")),
         i.garantiaDias && h("small", null, "Garantia hasta " + formatoDia(garantiaHasta(v, i)))].filter(Boolean).map((x) => (typeof x === "string" ? h("span", null, x) : x)),
       moneda(i.precioLista ?? i.precio), moneda(r2(i.precio * i.cantidad))].map((c) => c)),
     cuentas: [rebajas > 0 && "Subtotal: " + moneda(subtotal), rebajas > 0 && "Rebaja: -" + moneda(rebajas), devuelto(v) > 0 && "Devuelto: -" + moneda(devuelto(v)),
@@ -129,7 +129,7 @@ function fichaVenta(v) {
       h("small", null, [v.numero && "Factura " + numeroFactura(v), formatoFecha(v.fecha), v.vendedor, v.metodo && nombreMetodo(v.metodo)].filter(Boolean).join(". "))),
     h("div", { clase: "derecha" }, h("strong", { clase: "monto" }, moneda(netoVenta(v))), g !== null && puede("costos") && h("small", null, "Ganancia " + moneda(g)))),
     h("ul", null, v.items.map((i) => h("li", null, i.cantidad + " x " + i.nombre + " (" + moneda(i.precio) + ")" + (i.rebaja > 0 ? ", rebaja " + moneda(i.rebaja) : "") + (i.imeis ? ", IMEI " + i.imeis.join(", ") : ""),
-      i.devueltas > 0 && pastilla("Devueltas " + i.devueltas, "ambar"), i.cambios > 0 && pastilla("Cambio por garantia " + i.cambios, "ambar"),
+      i.tecnico && pastilla("Instalo " + i.tecnico, "azul"), i.devueltas > 0 && pastilla("Devueltas " + i.devueltas, "ambar"), i.cambios > 0 && pastilla("Cambio por garantia " + i.cambios, "ambar"),
       i.garantiaDias && pastilla((garantiaVigente(v, i) ? "Garantia hasta " : "Garantia vencio ") + formatoDia(garantiaHasta(v, i)), garantiaVigente(v, i) ? "verde" : "gris")))),
     (v.anulada || saldoVenta(v) > 0) && h("p", null, v.anulada && pastilla("Anulada" + (v.fechaAnulacion ? " el " + formatoDia(v.fechaAnulacion) : ""), "rojo"), saldoVenta(v) > 0 && pastilla("Debe " + moneda(saldoVenta(v)), "ambar")),
     h("div", { clase: "acciones" },
@@ -155,7 +155,7 @@ async function anularVenta(v) {
   const pagos = Object.entries(pagadoPorMetodo(v)).filter(([, n]) => n > 0);
   if (!(await confirmar("Anular la venta de " + moneda(netoVenta(v)) + "?\nLas unidades vuelven al inventario." +
     (pagos.length ? "\nHay que devolver al cliente " + pagos.map(([m, n]) => moneda(n) + " (" + nombreMetodo(m) + ")").join(" y ") + "." : "") +
-    (v.comisionPagada ? "\nOJO: la comision de esta venta ya se marco como pagada." : ""), "Anular venta", true))) return;
+    (algunaComisionPagada(v) ? "\nOJO: la comision de esta venta ya se marco como pagada." : ""), "Anular venta", true))) return;
   const nombre = v.numero ? "Factura " + numeroFactura(v) : "Venta del " + formatoDia(v.fecha);
   const m = moverStock(v.items.map((i) => ({
     id: i.id, nombre: i.nombre, cantidad: i.cantidad - (i.devueltas || 0), poner: (i.imeis || []).filter((x) => !(i.imeisDevueltos || []).includes(x)),
@@ -229,7 +229,7 @@ function devolver(v) {
       await guardar({ articulos: m.articulos, movimientos: m.movimientos, ventas: [nueva], dinero });
       refrescar();
       mostrarAviso(cambio ? "Cambio registrado" : "Devolucion registrada");
-      if (v.comisionPagada) await avisar("La comision de esta venta ya estaba pagada. Revisa si debes descontarla.");
+      if (algunaComisionPagada(v)) await avisar("La comision de esta venta ya estaba pagada. Revisa si debes descontarla.");
     },
   });
 }
@@ -290,14 +290,16 @@ function lineasComision(mes) {
   for (const v of db.ventas) {
     const cuando = v.fechaPagado || v.fecha;
     if (v.anulada || (v.fiado && !v.fechaPagado) || fechaLocal(cuando).slice(0, 7) !== mes) continue;
-    for (const i of v.items) {
+    v.items.forEach((i, n) => {
       const c = comisionItem(v, i);
-      if (c) lineas.push({ tabla: "ventas", ref: v, fecha: v.fecha, persona: v.vendedor || "Sin vendedor", texto: i.cantidad + " x " + i.nombre, ...c });
-    }
+      if (!c || c.pct === 0) return; // una pieza vendida sin instalar no da comision
+      lineas.push({ tabla: "ventas", ref: v, fecha: v.fecha, pagada: itemPagado(v, i), texto: i.cantidad + " x " + i.nombre, ...c,
+        ...(i.tecnico ? { persona: i.tecnico, item: n, texto: "Instalacion: " + i.cantidad + " x " + i.nombre } : { persona: v.vendedor || "Sin vendedor" }) });
+    });
   }
   for (const o of db.ordenes) {
     if (o.estado !== "entregado" || !o.tecnico || !o.tecnicoPct || saldoOrden(o) > 0 || fechaLocal(o.fechaPagado || o.fechaEntrega).slice(0, 7) !== mes) continue;
-    lineas.push({ tabla: "ordenes", ref: o, fecha: o.fechaEntrega, persona: o.tecnico, texto: folio(o) + " " + equipoTexto(o), pct: o.tecnicoPct, ganancia: gananciaOrden(o), comision: comisionOrden(o) });
+    lineas.push({ tabla: "ordenes", ref: o, pagada: o.comisionPagada, fecha: o.fechaEntrega, persona: o.tecnico, texto: folio(o) + " " + equipoTexto(o), pct: o.tecnicoPct, ganancia: gananciaOrden(o), comision: comisionOrden(o) });
   }
   return lineas.sort((a, b) => Date.parse(b.fecha) - Date.parse(a.fecha));
 }
@@ -313,21 +315,20 @@ VISTAS.comisiones = {
       const personas = [...new Set([...db.equipo.filter((e) => e.activo !== false).map((e) => e.nombre), ...todas.map((l) => l.persona)])];
       caja.replaceChildren(...personas.map((p) => {
         const suyas = todas.filter((l) => l.persona === p);
-        const pendientes = suyas.filter((l) => !l.ref.comisionPagada);
+        const pendientes = suyas.filter((l) => !l.pagada);
         const porPagar = sumar(pendientes, (l) => l.comision);
         return h("article", { clase: "ficha" },
-          h("div", { clase: "ficha-cabeza" }, h("div", null, h("strong", null, p), h("small", null, "Pagada " + moneda(sumar(suyas, (l) => (l.ref.comisionPagada ? l.comision : 0))))),
+          h("div", { clase: "ficha-cabeza" }, h("div", null, h("strong", null, p), h("small", null, "Pagada " + moneda(sumar(suyas, (l) => (l.pagada ? l.comision : 0))))),
             h("div", { clase: "derecha" }, h("strong", { clase: "monto" }, moneda(porPagar)), h("small", null, "por pagar"))),
           suyas.length > 0 && h("details", null, h("summary", null, "Ver detalle (" + suyas.length + ")"), h("ul", null, suyas.map((l) => h("li", null,
-            formatoDia(l.fecha) + ": " + l.texto + ". Ganancia " + moneda(l.ganancia) + ", " + l.pct + "% = " + moneda(l.comision) + (l.ref.comisionPagada ? " (pagada)" : ""))))),
+            formatoDia(l.fecha) + ": " + l.texto + ". Ganancia " + moneda(l.ganancia) + ", " + l.pct + "% = " + moneda(l.comision) + (l.pagada ? " (pagada)" : ""))))),
           porPagar > 0 && boton("Pagar " + moneda(porPagar), "secundario", () => pagarComision(p, pendientes, porPagar)));
       }));
       if (personas.length === 0) caja.append(h("p", { clase: "vacio" }, "Agrega vendedores y tecnicos en Ajustes, Equipo."));
     };
     mes.addEventListener("change", () => { mesComision = mes.value || fechaLocal().slice(0, 7); pintar(); });
     agregar(cont, h("div", { clase: "filtros" }, mes),
-      h("p", { clase: "nota" }, "Porcentajes para lo nuevo: tienda " + cfg.comision.telefonos + "%, piezas " + cfg.comision.piezas + "%, tecnicos " + cfg.comision.tecnico + "%. Se cambian en Ajustes."),
-      cfg.comision.tecnico === 0 && tecnicos().length > 0 && h("a", { clase: "nota-aviso", href: "#/ajustes" }, icono("alerta"), "Los tecnicos tienen 0% de comision. Toca aqui para poner su porcentaje."), caja);
+      h("p", { clase: "nota" }, "Porcentajes para lo nuevo: tienda " + cfg.comision.telefonos + "% para el vendedor; instalaciones y reparaciones " + cfg.comision.instalacion + "% para el tecnico. Se cambian en Ajustes."), caja);
     pintar();
     return pintar;
   },
@@ -339,9 +340,16 @@ async function pagarComision(persona, pendientes, monto) {
   if (!como) return;
   const fecha = ahoraISO();
   const cambios = {};
-  for (const tabla of ["ventas", "ordenes"]) {
-    const refs = [...new Set(pendientes.filter((l) => l.tabla === tabla).map((l) => l.ref))];
-    if (refs.length) cambios[tabla] = refs.map((r) => ({ ...r, comisionPagada: fecha }));
+  // Se marca solo lo de esta persona: en una misma venta puede ganar el vendedor y tambien el tecnico
+  const copias = new Map();
+  for (const l of pendientes) {
+    let r = copias.get(l.ref.id);
+    if (!r) {
+      copias.set(l.ref.id, r = { ...(buscar(l.tabla, l.ref.id) || l.ref) });
+      (cambios[l.tabla] ||= []).push(r);
+    }
+    if (l.item === undefined) r.comisionPagada = fecha;
+    else r.items = r.items.map((i, n) => (n === l.item ? { ...i, comisionPagada: fecha } : i));
   }
   if (como !== "marcar") cambios.dinero = [anotarDinero("comision", -monto, como, "Comision de " + persona)];
   await guardar(cambios);

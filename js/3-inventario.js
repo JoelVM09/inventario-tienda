@@ -1,6 +1,7 @@
 // ===== 3. INVENTARIO: articulos, variantes, combos, etiquetas, conteo y movimientos =====
 
-let invActivo = localStorage.getItem("inventario_activo") === "piezas" ? "piezas" : "telefonos";
+let invActivo = localStorage.getItem("inventario_activo");
+if (!(invActivo in INVENTARIOS)) invActivo = "telefonos";
 const filtrosInv = { texto: "", estado: "todos", categoria: "todas", orden: "nombre", precioCero: false };
 
 const ORDENES = {
@@ -13,7 +14,7 @@ const ORDENES = {
 };
 const CONDICIONES = [["nuevo", "Nuevo"], ["usado", "Usado"], ["recuperada", "Recuperado de otro equipo"]];
 const textoArticulo = (a) => [a.nombre, a.variante, a.sku, a.categoria, a.modelos, a.ubicacion, a.comentario, a.imeis.map((i) => i.imei).join(" ")].join(" ");
-const sinPrecio = (a) => a.precio === 0 || (a.costo === 0 && a.condicion !== "recuperada"); // una pieza recuperada si puede costar 0
+const sinPrecio = (a) => seVende(a) && (a.precio === 0 || (a.costo === 0 && a.condicion !== "recuperada")); // una pieza recuperada si puede costar 0
 
 function articulosFiltrados() {
   const f = filtrosInv;
@@ -39,10 +40,79 @@ function cambiarInventario(cual) {
 
 const foto = (a, clase = "foto") => (a.imagen
   ? h("img", { clase, src: a.imagen, alt: "", loading: "lazy", decoding: "async" })
-  : h("div", { clase: clase + " sin-foto" }, icono(a.inventario === "piezas" ? "reparar" : "inventario")));
+  : h("div", { clase: clase + " sin-foto" }, icono(a.inventario === "telefonos" ? "inventario" : "reparar")));
+
+// Cambia la cantidad sin abrir el articulo. Se guarda la diferencia: si otro equipo vendio uno mientras tanto, no se pierde.
+function cambiarCantidad(a) {
+  const base = a.cantidad;
+  const n = entradaEntero("n", base, { required: true, "aria-label": "Cantidad total" });
+  const dif = h("p", { clase: "devuelta" });
+  const compra = seVende(a) ? null : zonaGasto();
+  const cambio = () => Math.round(numero(n.value)) - base;
+  const mostrar = () => {
+    const c = cambio();
+    dif.textContent = n.value === "" || c === 0 ? "" : c > 0 ? "Entran " + c : "Salen " + -c;
+    if (compra) compra.ver(c, a.costo);
+  };
+  const paso = (d) => { n.value = Math.max(0, Math.round(numero(n.value)) + d); n.dispatchEvent(new Event("input", { bubbles: true })); };
+  n.addEventListener("input", mostrar);
+  n.addEventListener("focus", () => n.select());
+  formulario({
+    titulo: "Cantidad", guardar: "Guardar cantidad", ancho: "chica",
+    campos: [h("p", { clase: "texto" }, h("b", null, nombreCompleto(a)), ". La app dice que hay " + base + "."),
+      h("div", { clase: "contador grande" }, boton("\u2212", "secundario", () => paso(-1)), n, boton("+", "secundario", () => paso(1))), dif, compra && compra.nodo],
+    async alGuardar(d) {
+      const c = cambio();
+      if (c === 0) return;
+      const gasto = compra ? compra.leer(d, c, nombreCompleto(a)) : [];
+      if (!gasto) { await avisar("Escribe cuanto pagaste, o quita la marca de gasto."); return false; }
+      const m = moverStock([{ id: a.id, nombre: nombreCompleto(a), cantidad: c }], gasto.length ? "Compra" : "Cantidad corregida");
+      if (m.faltantes.length) { await avisar("Este articulo ya fue eliminado."); return; }
+      await guardar({ articulos: m.articulos, movimientos: m.movimientos, ...(gasto.length && { dinero: gasto }) });
+      refrescar();
+      mostrarAviso("Ahora hay " + m.articulos[0].cantidad);
+    },
+  });
+  mostrar();
+}
+// Lo que se compra para el taller se puede anotar como gasto, para que la ganancia del mes salga correcta
+function zonaGasto() {
+  const casilla = marca("gasto", "Anotar esta compra como gasto", false);
+  const monto = entradaDinero("gastoMonto", "");
+  const pago = dos(campo("Cuanto pagaste en total", monto), campo("Se pago con", lista("gastoMetodo", METODOS)));
+  const nodo = h("div", { clase: "campo" }, casilla, pago);
+  let escrito = false;
+  const revisar = () => { pago.hidden = !casilla.querySelector("input").checked; };
+  monto.addEventListener("input", () => { escrito = true; });
+  casilla.addEventListener("change", revisar);
+  revisar();
+  return {
+    nodo,
+    ver(unidades, costo) { nodo.hidden = unidades <= 0 || !puede("turno"); if (!escrito) monto.value = unidades > 0 ? r2(unidades * (costo || 0)) || "" : ""; },
+    // Devuelve lo que hay que anotar, o null si falta el monto
+    leer(d, unidades, nombre) {
+      if (nodo.hidden || !d.gasto || unidades <= 0) return [];
+      return numero(d.gastoMonto) > 0 ? [anotarDinero("gasto", -numero(d.gastoMonto), d.gastoMetodo, "Compra de " + unidades + " x " + nombre, { categoria: "Consumibles" })] : null;
+    },
+  };
+}
+const puedeUsar = () => ["editar", "reparaciones", "caja"].some(puede);
+let usando = false; // evita gastar dos con un doble toque
+async function usarConsumible(a) {
+  if (usando) return;
+  usando = true;
+  try {
+    const m = moverStock([{ id: a.id, cantidad: -1 }], "Usado en el taller");
+    await guardar({ articulos: m.articulos, movimientos: m.movimientos });
+    refrescar();
+    if (m.articulos[0]) mostrarAviso("Usado 1. Quedan " + m.articulos[0].cantidad);
+  } catch (error) { await avisar(error?.message || "No se pudo anotar."); } finally { usando = false; }
+}
 
 function tarjetaArticulo(a) {
   const ganancia = r2(a.precio - a.costo);
+  const parteTecnico = a.inventario === "piezas" ? Math.round(Math.max(0, ganancia) * cfg.comision.instalacion) / 100 : 0;
+  const textoCantidad = a.estado === "agotado" ? "Agotado" : a.cantidad + (a.estado === "bajo" ? " (bajo)" : " en stock");
   return h("article", { clase: "tarjeta " + a.estado },
     foto(a),
     h("div", { clase: "tarjeta-info" },
@@ -53,14 +123,19 @@ function tarjetaArticulo(a) {
         a.ubicacion && h("span", { clase: "lugar" }, icono("lugar"), a.ubicacion),
         a.sku && h("span", null, "SKU " + a.sku)),
       a.comentario && h("p", { clase: "comentario" }, icono("comentario"), a.comentario),
+      a.inventario === "piezas" && a.modelos && h("p", { clase: "comentario" }, icono("compat"), "Sirve para " + a.modelos),
       h("div", { clase: "tarjeta-fila" },
-        h("strong", { clase: "precio" }, a.precio === 0 ? "Sin precio" : moneda(a.precio)),
-        h("span", { clase: "estado " + a.estado }, a.estado === "agotado" ? "Agotado" : a.cantidad + (a.estado === "bajo" ? " (bajo)" : " en stock"))),
-      puede("costos") && h("p", { clase: "margen" + (ganancia < 0 ? " perdida" : "") },
-        "Compra " + moneda(a.costo) + ", ganancia " + moneda(ganancia))),
+        seVende(a) && h("strong", { clase: "precio" }, a.precio === 0 ? "Sin precio" : moneda(a.precio)),
+        a.inventario === "piezas" && a.precio > 0 && h("small", null, "con instalacion"),
+        puede("editar") && !a.porImei
+          ? h("button", { type: "button", clase: "estado " + a.estado, title: "Cambiar la cantidad", "aria-label": textoCantidad + ". Cambiar la cantidad de " + nombreCompleto(a), onclick: () => cambiarCantidad(a) }, textoCantidad, h("b", null, "\u00b1"))
+          : h("span", { clase: "estado " + a.estado }, textoCantidad)),
+      puede("costos") && h("p", { clase: "margen" + (seVende(a) && ganancia < 0 ? " perdida" : "") },
+        "Compra " + moneda(a.costo) + (seVende(a) ? ", ganancia " + moneda(ganancia) : " c/u") + (parteTecnico ? " (tecnico " + moneda(parteTecnico) + ", tienda " + moneda(r2(ganancia - parteTecnico)) + ")" : ""))),
     h("div", { clase: "tarjeta-pie" },
       puede("editar") && boton("Editar", "secundario", () => editarArticulo(a)),
-      puede("caja") && h("button", {
+      !seVende(a) && puedeUsar() && h("button", { type: "button", clase: "suave", disabled: a.cantidad <= 0, onclick: () => usarConsumible(a) }, a.cantidad <= 0 ? "Agotado" : "Usar 1"),
+      seVende(a) && puede("caja") && h("button", {
         type: "button", clase: "suave", disabled: a.cantidad === 0, onclick: () => agregarAlCarrito(a),
       }, a.cantidad === 0 ? "Agotado" : "Agregar a caja"))
   );
@@ -83,7 +158,17 @@ VISTAS.inventario = {
       h("strong", null, String(n)), h("span", null, texto));
     const alternar = (e) => { f.estado = f.estado === e ? "todos" : e; f.precioCero = false; estado.value = f.estado; pintar(); };
 
+    const acciones = h("div", { clase: "acciones-vista deslizar" });
     const pintar = () => {
+      const vende = invActivo !== "consumibles";
+      rellenar(acciones,
+        puede("editar") && boton(vende ? "+ Nuevo articulo" : "+ Nuevo consumible", "", () => editarArticulo()),
+        vende && puede("editar") && boton("Variantes", "secundario", crearVariantes),
+        vende && puede("editar") && boton("Combos", "secundario", verCombos),
+        vende && boton("Etiquetas", "secundario", verEtiquetas),
+        puede("editar") && boton("Conteo fisico", "secundario", conteoFisico),
+        boton("Movimientos", "secundario", () => verMovimientos()),
+        puede("costos") && boton("Excel", "secundario", exportarInventario));
       const todos = db.articulos.filter((a) => a.inventario === invActivo);
       const usadas = [...new Set([...cfg.categorias[invActivo], ...todos.map((a) => a.categoria)])];
       if (f.categoria !== "todas" && !usadas.includes(f.categoria)) f.categoria = "todas";
@@ -98,11 +183,11 @@ VISTAS.inventario = {
       );
       if (puede("costos")) {
         const invertido = sumar(todos, (a) => a.cantidad * a.costo), venta = sumar(todos, (a) => a.cantidad * a.precio);
-        inversion.replaceChildren(dato("Invertido", moneda(invertido)), dato("Valor de venta", moneda(venta)),
-          dato("Ganancia posible", moneda(r2(venta - invertido)), venta < invertido ? "malo" : "bueno"));
+        inversion.replaceChildren(dato("Invertido", moneda(invertido)), ...(invActivo === "consumibles" ? [] : [dato("Valor de venta", moneda(venta)),
+          dato("Ganancia posible", moneda(r2(venta - invertido)), venta < invertido ? "malo" : "bueno")]));
       }
       listaPorPartes(rejilla, articulosFiltrados(), tarjetaArticulo, todos.length === 0
-        ? "Todavia no hay articulos aqui. Usa Nuevo articulo para agregar el primero."
+        ? vende ? "Todavia no hay articulos aqui. Usa Nuevo articulo para agregar el primero." : "Agrega aqui lo que se gasta en el taller: estaño, flux, puntas de cautin, mallas, pinzas, agujas..."
         : "Ningun articulo coincide con la busqueda o los filtros.");
     };
 
@@ -114,14 +199,7 @@ VISTAS.inventario = {
     agregar(cont, 
       pestanas(Object.entries(INVENTARIOS), invActivo, (v) => { cambiarInventario(v); f.categoria = "todas"; pintar(); }),
       h("div", { clase: "buscar" }, buscador), resumen,
-      h("div", { clase: "acciones-vista deslizar" },
-        puede("editar") && boton("+ Nuevo articulo", "", () => editarArticulo()),
-        puede("editar") && boton("Variantes", "secundario", crearVariantes),
-        puede("editar") && boton("Combos", "secundario", verCombos),
-        boton("Etiquetas", "secundario", verEtiquetas),
-        puede("editar") && boton("Conteo fisico", "secundario", conteoFisico),
-        boton("Movimientos", "secundario", () => verMovimientos()),
-        puede("costos") && boton("Excel", "secundario", exportarInventario)),
+      acciones,
       puede("costos") && h("details", { clase: "mas-datos" }, h("summary", null, "Cuanto vale este inventario"), inversion),
       h("div", { clase: "filtros" }, estado, categorias, orden), rejilla);
     pintar();
@@ -133,6 +211,9 @@ VISTAS.inventario = {
 function editarArticulo(original, inicial = {}) {
   const a = normalizar({ nombre: "", cantidad: 0, precio: 0, inventario: invActivo, ...inicial, ...(original ? buscar("articulos", original.id) : {}) });
   let imagen = a.imagen;
+  const vende = seVende(a), pieza = a.inventario === "piezas";
+  const modelos = campoModelos(a.modelos, pieza ? "Agrega todos los telefonos donde sirve esta pieza. Los usa el buscador de Compatibilidad." : "Los usa el buscador de Compatibilidad.");
+  const compra = vende ? null : zonaGasto();
   const opcionesCategoria = (inv) => [...new Set([...cfg.categorias[inv], ...(a.categoria && a.inventario === inv && original ? [a.categoria] : [])])];
   const categoria = lista("categoria", opcionesCategoria(a.inventario), original || inicial.categoria ? a.categoria : "", { required: true });
   if (!original && !inicial.categoria) { categoria.prepend(h("option", { value: "" }, "Selecciona una categoria")); categoria.value = ""; }
@@ -169,21 +250,32 @@ function editarArticulo(original, inicial = {}) {
   });
   const ubicaciones = [...new Set(db.articulos.map((x) => x.ubicacion).filter(Boolean))].sort();
 
+  const costo = puede("costos") && entradaDinero("costo", a.costo, { required: true });
+  if (compra) {
+    const verCompra = () => compra.ver(Math.round(numero(cantidad.value)) - (original ? a.cantidad : 0), numero(costo ? costo.value : a.costo));
+    cantidad.addEventListener("input", verCompra);
+    if (costo) costo.addEventListener("input", verCompra);
+    verCompra();
+  }
+
   const f = formulario({
     titulo: original ? "Editar articulo" : "Nuevo articulo en " + INVENTARIOS[a.inventario],
     ancho: "media",
     campos: [
       campo("Nombre", entrada("nombre", a.nombre, { required: true, maxlength: 80 })),
       campo("Categoria", categoria), nuevaCategoria,
+      pieza && modelos.nodo,
       dos(campo("Cantidad", cantidad), campo("Stock minimo", entradaEntero("minimo", a.minimo, { required: true }), "Avisa cuando queden estas o menos.")),
-      dos(puede("costos") && campo("Precio de compra", entradaDinero("costo", a.costo, { required: true })), campo("Precio de venta", entradaDinero("precio", a.precio, { required: true }))),
+      dos(costo && campo(vende ? "Precio de compra" : "Precio de compra (cada uno)", costo), vende && campo(nombrePrecio(a.inventario), entradaDinero("precio", a.precio, { required: true }),
+        pieza && "Lo que paga el cliente con la pieza ya puesta. El tecnico gana " + cfg.comision.instalacion + "% de la ganancia.")),
+      compra && compra.nodo,
       dos(campo("Ubicacion en la tienda", entrada("ubicacion", a.ubicacion, { maxlength: 60, list: "ubicaciones", placeholder: "Vitrina 2, gancho 5" })),
         campo("Codigo (SKU)", entrada("sku", a.sku, { maxlength: 40 }))),
       h("datalist", { id: "ubicaciones" }, ubicaciones.map((u) => h("option", { value: u }))),
       campo("Comentario", area("comentario", a.comentario, { rows: 2, maxlength: 500 })),
       h("div", { clase: "campo" }, h("span", null, "Imagen"), botonesFoto(async (archivo) => { imagen = await reducirImagen(archivo); pintarFoto(); }), vista),
-      h("details", { clase: "mas-datos", open: a.porImei || !!a.modelos || a.condicion !== "nuevo" }, h("summary", null, "Mas datos: compatibilidad, variante, IMEI y garantia"),
-        campo("Modelos compatibles", entrada("modelos", a.modelos, { maxlength: 500, placeholder: "iPhone 11, iPhone XR" }), "Separados por coma. Los usa el buscador de compatibilidad."),
+      vende && h("details", { clase: "mas-datos", open: a.porImei || (!pieza && !!a.modelos) || a.condicion !== "nuevo" }, h("summary", null, pieza ? "Mas datos: variante, condicion, IMEI y garantia" : "Mas datos: compatibilidad, variante, IMEI y garantia"),
+        !pieza && modelos.nodo,
         dos(campo("Variante", entrada("variante", a.variante, { maxlength: 60, placeholder: "Negro, 128 GB" })),
           campo("Garantia al vender (dias)", entradaEntero("garantiaDias", a.garantiaDias))),
         dos(campo("Condicion", lista("condicion", CONDICIONES, a.condicion)),
@@ -191,7 +283,7 @@ function editarArticulo(original, inicial = {}) {
         porImei, zonaImeis),
     ],
     extra: original && [
-      boton("Copiar como variante", "secundario", () => { f.cerrar(); editarArticulo(null, { ...a, id: undefined, sku: "", cantidad: 0, imeis: [], variante: "", familia: a.familia || a.nombre }); }),
+      vende && boton("Copiar como variante", "secundario", () => { f.cerrar(); editarArticulo(null, { ...a, id: undefined, sku: "", cantidad: 0, imeis: [], variante: "", familia: a.familia || a.nombre }); }),
       boton("Ver movimientos", "secundario", () => verMovimientos(a.id)),
       boton("Eliminar articulo", "secundario peligro", async () => { if (await eliminarArticulo(a)) f.cerrar(); }),
     ],
@@ -214,13 +306,16 @@ function editarArticulo(original, inicial = {}) {
         nombre: d.nombre, categoria: d.categoria, sku: d.sku, ubicacion: d.ubicacion, comentario: d.comentario, imagen,
         cantidad: actual && escrita === a.cantidad ? actual.cantidad : Math.max(0, escrita), minimo: Math.max(0, Math.round(numero(d.minimo))),
         costo: d.costo === undefined ? a.costo : r2(numero(d.costo)), precio: r2(numero(d.precio)),
-        modelos: separarComas(d.modelos).join(", "), variante: d.variante, garantiaDias: Math.round(numero(d.garantiaDias)),
-        condicion: d.condicion, origen: d.origen, porImei: d.porImei, imeis: listaImeis.map((imei) => ({ imei })),
+        modelos: separarComas(d.modelos).join(", "), variante: d.variante ?? a.variante, garantiaDias: Math.round(numero(d.garantiaDias)),
+        condicion: d.condicion ?? a.condicion, origen: d.origen ?? a.origen, porImei: !!d.porImei, imeis: listaImeis.map((imei) => ({ imei })),
       });
-      if (nuevo.precio < nuevo.costo && puede("costos") && !(await confirmar(
-        "El precio de venta (" + moneda(nuevo.precio) + ") es menor que el de compra (" + moneda(nuevo.costo) + "). Venderias con perdida.", "Guardar igual"))) return false;
+      if (vende && nuevo.precio < nuevo.costo && puede("costos") && !(await confirmar(
+        "El " + nombrePrecio(a.inventario).toLowerCase() + " (" + moneda(nuevo.precio) + ") es menor que el de compra (" + moneda(nuevo.costo) + "). Venderias con perdida.", "Guardar igual"))) return false;
       const cambio = nuevo.cantidad - (actual ? actual.cantidad : 0);
       const cambios = { articulos: [nuevo] };
+      const gasto = compra ? compra.leer(d, cambio, nombreCompleto(nuevo)) : [];
+      if (!gasto) { await avisar("Escribe cuanto pagaste, o quita la marca de gasto."); return false; }
+      if (gasto.length) cambios.dinero = gasto;
       if (cambio !== 0) cambios.movimientos = [{
         id: nuevoId(), fecha: ahoraISO(), articuloId: nuevo.id, nombre: nombreCompleto(nuevo), cambio, queda: nuevo.cantidad,
         motivo: actual ? "Ajuste al editar" : "Articulo nuevo", usuario: usuarioNombre(),
@@ -250,14 +345,14 @@ function elegirArticulo({ titulo, filtro = () => true, inventario, detalle }) {
     const texto = h("input", { type: "search", placeholder: "Buscar articulo", "aria-label": "Buscar articulo" });
     const caja = h("div", { clase: "lista" });
     const pintar = () => listaPorPartes(caja,
-      db.articulos.filter((a) => (cual === "todos" || a.inventario === cual) && filtro(a) && coincide(texto.value, textoArticulo(a))).sort(porNombre),
+      db.articulos.filter((a) => seVende(a) && (cual === "todos" || a.inventario === cual) && filtro(a) && coincide(texto.value, textoArticulo(a))).sort(porNombre),
       (a) => h("button", { type: "button", clase: "fila-elegir", onclick: () => { elegido = a; v.cerrar(); } },
         foto(a, "mini"), h("span", null, h("strong", null, nombreCompleto(a)),
           h("small", null, detalle ? detalle(a) : "Quedan " + a.cantidad + (a.ubicacion ? ", " + a.ubicacion : "")))),
       "Ningun articulo coincide.", 25);
     const v = ventana({
       titulo, alCerrar: () => resolver(elegido),
-      cuerpo: [pestanas([["todos", "Todos"], ...Object.entries(INVENTARIOS)], cual, (x) => { cual = x; pintar(); }), texto, caja],
+      cuerpo: [pestanas([["todos", "Todos"], ...Object.entries(INVENTARIOS).filter(([id]) => id !== "consumibles")], cual, (x) => { cual = x; pintar(); }), texto, caja],
     });
     texto.addEventListener("input", esperar(pintar));
     pintar();
@@ -276,7 +371,7 @@ function crearVariantes() {
       campo("Categoria", lista("categoria", cfg.categorias[invActivo])),
       campo("Opcion 1 (colores)", entrada("uno", "", { required: true, maxlength: 400, placeholder: "Negro, Azul, Rojo" })),
       campo("Opcion 2 (modelo, talla o capacidad)", entrada("otra", "", { maxlength: 400, placeholder: "64 GB, 128 GB" })),
-      dos(campo("Precio de compra", entradaDinero("costo", 0, { required: true })), campo("Precio de venta", entradaDinero("precio", 0, { required: true }))),
+      dos(campo("Precio de compra", entradaDinero("costo", 0, { required: true })), campo(nombrePrecio(invActivo), entradaDinero("precio", 0, { required: true }))),
       dos(campo("Cantidad de cada una", entradaEntero("cantidad", 0, { required: true })), campo("Stock minimo", entradaEntero("minimo", 0, { required: true }))),
       campo("Ubicacion en la tienda", entrada("ubicacion", "", { maxlength: 60 })), cuenta,
     ],
@@ -446,9 +541,9 @@ function verMovimientos(articuloId) {
 function exportarInventario() {
   const hoja = (inv) => ({
     nombre: INVENTARIOS[inv],
-    filas: [["Nombre", "Variante", "Categoria", "SKU", "Ubicacion", "Cantidad", "Stock minimo", "Precio de compra", "Precio de venta", "Invertido", "Valor de venta", "Estado", "Modelos compatibles", "Comentario"],
+    filas: [["Nombre", "Variante", "Categoria", "SKU", "Ubicacion", "Cantidad", "Stock minimo", "Precio de compra", nombrePrecio(inv), "Invertido", "Valor de venta", "Estado", "Modelos compatibles", "Comentario"],
       ...db.articulos.filter((a) => a.inventario === inv).sort(porNombre).map((a) => [a.nombre, a.variante, a.categoria, a.sku, a.ubicacion, a.cantidad, a.minimo,
         a.costo, a.precio, r2(a.cantidad * a.costo), r2(a.cantidad * a.precio), ETIQUETAS[a.estado], a.modelos, a.comentario])],
   });
-  descargarExcel(["telefonos", "piezas"].map(hoja), "inventario");
+  descargarExcel(Object.keys(INVENTARIOS).map(hoja), "inventario");
 }

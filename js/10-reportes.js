@@ -37,8 +37,11 @@ function calcularReporte(periodo) {
   r.productos = agrupar(items, (i) => i.nombre, camposItem).filter((p) => p.unidades > 0).sort((a, b) => b.unidades - a.unidades || b.monto - a.monto);
   r.categorias = agrupar(items, (i) => i.categoria || buscar("articulos", i.id)?.categoria, camposItem).filter((c) => c.unidades > 0).sort((a, b) => b.monto - a.monto);
   r.servicios = agrupar(ordenes.filter((o) => o.estado === "entregado"), (o) => o.servicio, { cantidad: () => 1, monto: (o) => o.precio, ganancia: gananciaOrden }).sort((a, b) => b.ganancia - a.ganancia);
-  r.vendedores = agrupar(ventas, (v) => v.vendedor || "Sin vendedor", { cantidad: () => 1, monto: netoVenta, ganancia: gananciaDeVenta, comision: comisionVenta }).sort((a, b) => b.monto - a.monto);
-  r.tecnicos = agrupar(ordenes.filter((o) => o.estado === "entregado"), (o) => o.tecnico || "Sin asignar", { cantidad: () => 1, monto: (o) => o.precio, ganancia: gananciaOrden, comision: comisionOrden }).sort((a, b) => b.monto - a.monto);
+  r.vendedores = agrupar(ventas, (v) => v.vendedor || "Sin vendedor", { cantidad: () => 1, monto: netoVenta, ganancia: gananciaDeVenta, comision: (v) => sumar(v.items, (i) => (i.tecnico ? 0 : comisionItem(v, i)?.comision)) }).sort((a, b) => b.monto - a.monto);
+  // Trabajo del taller: reparaciones entregadas y piezas instaladas desde la caja
+  const trabajos = [...ordenes.filter((o) => o.estado === "entregado").map((o) => ({ tecnico: o.tecnico, cantidad: 1, monto: o.precio, ganancia: gananciaOrden(o), comision: comisionOrden(o) })),
+    ...items.filter((i) => i.tecnico && quedan(i) > 0).map((i) => ({ tecnico: i.tecnico, cantidad: quedan(i), monto: camposItem.monto(i), ganancia: camposItem.ganancia(i), comision: comisionItem(i.v, i)?.comision }))];
+  r.tecnicos = agrupar(trabajos, (x) => x.tecnico || "Sin asignar", { cantidad: (x) => x.cantidad, monto: (x) => x.monto, ganancia: (x) => x.ganancia, comision: (x) => x.comision }).sort((a, b) => b.monto - a.monto);
   r.clientes = agrupar([...ventas.filter((v) => v.cliente).map((v) => [v.cliente, netoVenta(v)]), ...ordenes.map((o) => [o.cliente, o.precio])], (x) => x[0].trim(), { cantidad: () => 1, monto: (x) => x[1] }).sort((a, b) => b.monto - a.monto);
   r.porGasto = agrupar(gastos, (d) => d.categoria, { monto: (d) => -d.monto }).sort((a, b) => b.monto - a.monto);
 
@@ -98,7 +101,7 @@ VISTAS.reportes = {
           barras("Productos mas vendidos", r.productos, (f) => f.unidades, (f) => plural(f.unidades, "unidad", "unidades") + ", " + moneda(f.monto)),
           barras("Servicios mas rentables", r.servicios, (f) => f.ganancia, conGanancia),
           barras("Ventas por categoria", r.categorias, (f) => f.monto, dinero), barras("Ventas por vendedor", r.vendedores, (f) => f.monto, dinero),
-          barras("Reparaciones por tecnico", r.tecnicos, (f) => f.monto, (f) => moneda(f.monto) + " (" + f.cantidad + ")"), barras("Mejores clientes", r.clientes, (f) => f.monto, dinero),
+          barras("Reparaciones e instalaciones por tecnico", r.tecnicos, (f) => f.monto, (f) => moneda(f.monto) + " (" + f.cantidad + ")"), barras("Mejores clientes", r.clientes, (f) => f.monto, dinero),
           barras("Gastos por categoria", r.porGasto, (f) => f.monto, dinero, "Sin gastos en este periodo.")));
     };
     agregar(cont, selectorPeriodo(periodoReporte, pintar), h("div", { clase: "acciones-vista" }, boton("Descargar Excel", "", () => excelReporte(calcularReporte(periodoReporte)), "nube")), caja);
@@ -116,7 +119,7 @@ function excelReporte(r) {
     tabla("Reparaciones", ["Entregada", "Orden", "Cliente", "Equipo", "Servicio", "Tecnico", "Estado", "Precio", "Costo de piezas", "Ganancia", "Comision", "Debe"], r.ordenes.map((o) => [formatoFecha(o.fechaEntrega), folio(o), o.cliente, equipoTexto(o), o.servicio, o.tecnico, estadoOrden(o.estado)[1], o.precio, costoPiezas(o), gananciaOrden(o), comisionOrden(o), saldoOrden(o)])),
     tabla("Productos", ["Producto", "Unidades", "Vendido", "Ganancia"], r.productos.map((p) => [p.nombre, p.unidades, p.monto, p.ganancia])),
     tabla("Servicios", ["Servicio", "Cantidad", "Ingresos", "Ganancia"], r.servicios.map((p) => [p.nombre, p.cantidad, p.monto, p.ganancia])),
-    tabla("Equipo", ["Nombre", "Trabajo", "Cantidad", "Monto", "Ganancia", "Comision"], [...r.vendedores.map((p) => [p.nombre, "Ventas", p.cantidad, p.monto, p.ganancia, p.comision]), ...r.tecnicos.map((p) => [p.nombre, "Reparaciones", p.cantidad, p.monto, p.ganancia, p.comision])]),
+    tabla("Equipo", ["Nombre", "Trabajo", "Cantidad", "Monto", "Ganancia", "Comision"], [...r.vendedores.map((p) => [p.nombre, "Ventas", p.cantidad, p.monto, p.ganancia, p.comision]), ...r.tecnicos.map((p) => [p.nombre, "Reparaciones e instalaciones", p.cantidad, p.monto, p.ganancia, p.comision])]),
     tabla("Gastos", ["Fecha", "Categoria", "Detalle", "Pago", "Monto"], r.gastos.map((g) => [formatoFecha(g.fecha), g.categoria, g.detalle, nombreMetodo(g.metodo), -g.monto])),
   ], "reporte");
 }

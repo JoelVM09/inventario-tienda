@@ -59,8 +59,10 @@ function editarProveedor(p) {
 async function editarCompra(c, itemsIniciales) {
   if (db.proveedores.length === 0) { await avisar("Primero agrega un proveedor."); caraCompras = "proveedores"; navegar(); return editarProveedor(); }
   const items = (c?.items || itemsIniciales || []).map((i) => ({ ...i }));
+  const nuevos = new Map(); // productos creados aqui: se guardan junto con la orden, todo o nada
   const caja = h("div", { clase: "lista" });
-  const pintar = () => caja.replaceChildren(...items.map((i, n) => h("div", { clase: "renglon" }, h("span", null, i.nombre),
+  const poner = (a, cantidad, costo) => { items.push({ id: a.id, nombre: nombreCompleto(a), cantidad, costo }); pintar(); caja.dispatchEvent(new Event("input", { bubbles: true })); };
+  const pintar = () => caja.replaceChildren(...items.map((i, n) => h("div", { clase: "renglon" }, h("span", null, i.nombre, nuevos.has(i.id) && h("small", null, "Producto nuevo")),
     h("input", { type: "number", min: 1, step: 1, value: i.cantidad, "aria-label": "Cantidad de " + i.nombre, onchange: (ev) => { i.cantidad = Math.max(1, Math.round(numero(ev.target.value))); pintar(); } }),
     h("input", { type: "number", min: 0, step: "0.01", value: i.costo, "aria-label": "Costo de " + i.nombre, onchange: (ev) => { i.costo = r2(Math.max(0, numero(ev.target.value))); pintar(); } }),
     boton("Quitar", "secundario", () => { items.splice(n, 1); pintar(); }))), h("p", { clase: "nota" }, "Cantidad y costo de cada unidad. Total: " + moneda(totalCompra({ items }))));
@@ -70,18 +72,62 @@ async function editarCompra(c, itemsIniciales) {
     campos: [campo("Proveedor", lista("proveedorId", [...db.proveedores].sort(porNombre).map((p) => [p.id, p.nombre]), c?.proveedorId)), caja,
       boton("+ Agregar articulo", "secundario", async () => {
         const a = await elegirArticulo({ titulo: "Que vas a comprar", filtro: (x) => !items.some((i) => i.id === x.id), detalle: (x) => "Quedan " + x.cantidad + ", ultimo costo " + moneda(x.costo) });
-        if (a) { items.push({ id: a.id, nombre: nombreCompleto(a), cantidad: Math.max(1, a.minimo * 2 - a.cantidad), costo: a.costo }); pintar(); }
-      }), h("p", { clase: "nota" }, "Si el articulo es nuevo, crealo antes en Inventario con cantidad 0."), campo("Nota", entrada("nota", c?.nota))],
+        if (a) poner(a, Math.max(1, a.minimo * 2 - a.cantidad), a.costo);
+      }),
+      puede("editar") ? boton("+ Producto nuevo", "secundario", () => productoNuevo((a, cantidad) => {
+        const ya = items.find((i) => i.id === a.id);
+        if (ya) { ya.cantidad += cantidad; return pintar(); }
+        if (!buscar("articulos", a.id)) nuevos.set(a.id, a);
+        poner(a, cantidad, a.costo);
+      }, [...nuevos.values()].filter((a) => items.some((i) => i.id === a.id)))) : h("p", { clase: "nota" }, "Si el articulo es nuevo, pide al dueño que lo cree en Inventario."), campo("Nota", entrada("nota", c?.nota))],
     async alGuardar(d) {
       if (items.length === 0) { await avisar("Agrega al menos un articulo."); return false; }
-      await guardar({ compras: [{ ...(c || { id: nuevoId(), numero: siguiente("compras", "numero"), ...conSerie(), fecha: ahoraISO(), estado: "pendiente" }), ...d, proveedor: buscar("proveedores", d.proveedorId)?.nombre || "", items }] });
+      const crear = items.filter((i) => nuevos.has(i.id)).map((i) => ({ ...nuevos.get(i.id), costo: i.costo }));
+      await guardar({ ...(crear.length && { articulos: crear }), compras: [{ ...(c || { id: nuevoId(), numero: siguiente("compras", "numero"), ...conSerie(), fecha: ahoraISO(), estado: "pendiente" }), ...d, proveedor: buscar("proveedores", d.proveedorId)?.nombre || "", items }] });
       refrescar();
     },
   });
 }
 
+// Un producto que todavia no esta en el inventario. Entra con cantidad 0: las unidades se suman al recibir la orden.
+function productoNuevo(alListo, recienCreados) {
+  const categoria = lista("categoria", []);
+  const donde = lista("inventario", [["telefonos", INVENTARIOS.telefonos], ["piezas", INVENTARIOS.piezas]], invActivo === "piezas" ? "piezas" : "telefonos");
+  const textoPrecio = h("span");
+  const cambiar = () => {
+    categoria.replaceChildren(h("option", { value: "" }, "Selecciona"), ...cfg.categorias[donde.value].map((x) => h("option", { value: x }, x)));
+    textoPrecio.textContent = nombrePrecio(donde.value);
+  };
+  donde.addEventListener("change", cambiar);
+  categoria.required = true;
+  cambiar();
+  formulario({
+    titulo: "Producto nuevo", guardar: "Agregar a la orden",
+    campos: [
+      campo("Nombre", entrada("nombre", "", { required: true, maxlength: 80 })),
+      dos(campo("Donde va", donde), campo("Categoria", categoria)),
+      dos(campo("Cantidad a pedir", entradaEntero("cantidad", 1, { required: true, min: 1 })), campo("Costo de cada uno", entradaDinero("costo", "", { required: true }))),
+      dos(campo(textoPrecio, entradaDinero("precio", ""), "Puedes ponerlo despues."), campo("Stock minimo", entradaEntero("minimo", 0))),
+      campo("Variante", entrada("variante", "", { maxlength: 60, placeholder: "Negro, 128 GB" })),
+      marca("porImei", "Vender por IMEI (telefonos)", false),
+      h("p", { clase: "nota" }, "Se crea en el inventario con cantidad 0 al guardar la orden. Las unidades entran cuando la recibas."),
+    ],
+    async alGuardar(d) {
+      const cantidad = Math.max(1, Math.round(numero(d.cantidad)));
+      const nuevo = normalizar({ id: nuevoId(), nombre: d.nombre, inventario: d.inventario, categoria: d.categoria, variante: d.variante, cantidad: 0, minimo: Math.max(0, Math.round(numero(d.minimo))),
+        costo: r2(numero(d.costo)), precio: r2(numero(d.precio)), porImei: d.porImei });
+      const igual = [...db.articulos, ...recienCreados].find((a) => a.inventario === nuevo.inventario && simple(nombreCompleto(a)) === simple(nombreCompleto(nuevo)));
+      if (igual) {
+        if (!(await confirmar('Ya existe "' + nombreCompleto(igual) + '" en ' + INVENTARIOS[igual.inventario] + ". Se pide ese, sin crear otro.", "Usar el que existe"))) return false;
+        return alListo(igual, cantidad);
+      }
+      alListo(nuevo, cantidad);
+    },
+  });
+}
+
 async function pedirFaltantes() {
-  const faltan = db.articulos.filter((a) => a.estado !== "disponible" && !db.compras.some((c) => c.estado === "pendiente" && c.items.some((i) => i.id === a.id))).sort(porNombre);
+  const faltan = db.articulos.filter((a) => seVende(a) && a.estado !== "disponible" && !db.compras.some((c) => c.estado === "pendiente" && c.items.some((i) => i.id === a.id))).sort(porNombre);
   if (faltan.length === 0) return avisar("No hay articulos agotados o con stock bajo que no esten ya pedidos.");
   editarCompra(null, faltan.map((a) => ({ id: a.id, nombre: nombreCompleto(a), cantidad: Math.max(1, a.minimo * 2 - a.cantidad), costo: a.costo })));
 }

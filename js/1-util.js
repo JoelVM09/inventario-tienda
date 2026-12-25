@@ -190,6 +190,34 @@ const lista = (name, opciones, value, props) => h("select", { name, value, ...pr
   opciones.map((o) => (Array.isArray(o) ? h("option", { value: o[0] }, o[1]) : h("option", { value: o }, o))));
 const marca = (name, texto, marcado, props) =>
   h("label", { clase: "marca" }, h("input", { type: "checkbox", name, checked: !!marcado, ...props }), h("span", null, texto));
+// Modelos de telefono, agregados uno por uno. En el formulario salen como "modelos", separados por coma.
+function campoModelos(valor, ayuda) {
+  let puestos = separarComas(valor);
+  const oculto = h("input", { type: "hidden", name: "modelos" });
+  const texto = h("input", { type: "text", maxlength: 500, autocomplete: "off", list: "modelos-conocidos", enterkeyhint: "done", placeholder: "iPhone 11", "aria-label": "Agregar modelo" });
+  const caja = h("div", { clase: "pastillas" });
+  const anotar = () => { oculto.value = [...puestos, ...separarComas(texto.value)].join(", "); }; // lo escrito sin tocar Agregar tambien cuenta
+  const pintar = () => {
+    caja.replaceChildren(...puestos.map((m) => h("button", { type: "button", clase: "pastilla quitable", "aria-label": "Quitar " + m, onclick: () => {
+      puestos = puestos.filter((x) => x !== m);
+      pintar();
+      oculto.dispatchEvent(new Event("input", { bubbles: true })); // para que la ventana avise si se cierra sin guardar
+    } }, m, h("b", null, "\u00d7"))));
+    anotar();
+  };
+  const poner = (modelos) => {
+    for (const m of modelos) if (!puestos.some((x) => claveModelo(x) === claveModelo(m))) puestos.push(m);
+    pintar();
+  };
+  const tomar = () => { const m = separarComas(texto.value); texto.value = ""; poner(m); texto.focus(); };
+  texto.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); tomar(); } });
+  texto.addEventListener("input", () => { if (/[,;]\s*$/.test(texto.value)) tomar(); else anotar(); });
+  pintar();
+  const conocidos = [...new Set([...db.compat.flatMap((c) => c.modelos), ...db.articulos.flatMap((a) => separarComas(a.modelos))])].sort((a, b) => a.localeCompare(b, "es", { numeric: true }));
+  const nodo = h("div", { clase: "campo" }, h("span", null, "Modelos compatibles"), caja, h("div", { clase: "con-boton" }, texto, boton("Agregar", "secundario", tomar)),
+    h("datalist", { id: "modelos-conocidos" }, conocidos.map((m) => h("option", { value: m }))), oculto, ayuda && h("small", null, ayuda));
+  return { nodo, poner, vacio: () => oculto.value === "" };
+}
 const dos = (...hijos) => h("div", { clase: "fila-2" }, hijos);
 const seccion = (titulo, ...hijos) => h("fieldset", null, h("legend", null, titulo), hijos);
 

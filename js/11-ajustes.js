@@ -86,10 +86,10 @@ const esLista = (x, fn = () => true) => x === undefined || (Array.isArray(x) && 
 const obligatorio = (x, fn) => x !== undefined && fn(x);
 const REVISAR = {
   articulos: (a) => obligatorio(a.nombre, esTexto) && Number.isInteger(a.cantidad) && obligatorio(a.precio, esPositivo) && esPositivo(a.costo) && (a.minimo === undefined || (Number.isInteger(a.minimo) && a.minimo >= 0)) &&
-    esImagen(a.imagen) && [a.categoria, a.sku, a.ubicacion, a.comentario, a.modelos, a.familia, a.variante, a.condicion, a.origen].every(esTexto) && esPositivo(a.garantiaDias) && esLista(a.imeis, (i) => typeof i.imei === "string") && [undefined, "telefonos", "piezas"].includes(a.inventario),
+    esImagen(a.imagen) && [a.categoria, a.sku, a.ubicacion, a.comentario, a.modelos, a.familia, a.variante, a.condicion, a.origen].every(esTexto) && esPositivo(a.garantiaDias) && esLista(a.imeis, (i) => typeof i.imei === "string") && (a.inventario === undefined || a.inventario in INVENTARIOS),
   ventas: (v) => obligatorio(v.fecha, esFecha) && v.fecha !== "" && obligatorio(v.total, esPositivo) && [v.cliente, v.vendedor, v.metodo, v.clienteId].every(esTexto) && (v.numero === undefined || (Number.isInteger(v.numero) && v.numero > 0)) && esPositivo(v.comisionPct) &&
     [v.fechaPagado, v.fechaAnulacion, v.comisionPagada].every(esFecha) && esLista(v.abonos, (p) => obligatorio(p.monto, esPositivo) && esFecha(p.fecha)) && esLista(v.devoluciones, (d) => obligatorio(d.monto, esPositivo) && obligatorio(d.reembolso, esPositivo)) &&
-    Array.isArray(v.items) && esLista(v.items, (i) => obligatorio(i.nombre, esTexto) && Number.isInteger(i.cantidad) && i.cantidad > 0 && obligatorio(i.precio, esPositivo) && [i.costo, i.precioLista, i.rebaja, i.devueltas, i.alStock, i.cambios, i.garantiaDias, i.comisionPct].every(esPositivo) && esLista(i.imeis)),
+    Array.isArray(v.items) && esLista(v.items, (i) => obligatorio(i.nombre, esTexto) && Number.isInteger(i.cantidad) && i.cantidad > 0 && obligatorio(i.precio, esPositivo) && [i.costo, i.precioLista, i.rebaja, i.devueltas, i.alStock, i.cambios, i.garantiaDias, i.comisionPct].every(esPositivo) && esTexto(i.tecnico) && esFecha(i.comisionPagada) && esLista(i.imeis)),
   ordenes: (o) => obligatorio(o.fecha, esFecha) && Number.isInteger(o.folio) && obligatorio(o.precio, esNumero) && [o.cliente, o.telefono, o.marca, o.modelo, o.imei, o.falla, o.tecnico, o.servicio].every(esTexto) && [o.fechaEntrega, o.fechaListo, o.fechaPrometida, o.fechaPagado].every(esFecha) &&
     esImagen(o.firma) && esImagen(o.firmaEntrega) && Array.isArray(o.pagos) && esLista(o.pagos, (p) => obligatorio(p.monto, esNumero) && esFecha(p.fecha)) && Array.isArray(o.piezas) && esLista(o.piezas, (p) => obligatorio(p.costo, esPositivo) && obligatorio(p.cantidad, esPositivo)) && Array.isArray(o.historial) && esLista(o.historial) && esLista(o.accesorios) && esLista(o.fotos),
   clientes: (c) => obligatorio(c.nombre, esTexto) && [c.telefono, c.etiquetas, c.notas, c.correo, c.direccion].every(esTexto) && esLista(c.interacciones),
@@ -99,7 +99,7 @@ const REVISAR = {
   proveedores: (p) => obligatorio(p.nombre, esTexto) && esTexto(p.telefono),
   compras: (c) => Number.isInteger(c.numero) && c.estado in ESTADOS_COMPRA && Array.isArray(c.items) && esLista(c.items, (i) => obligatorio(i.costo, esPositivo) && obligatorio(i.cantidad, esPositivo)),
   combos: (c) => obligatorio(c.nombre, esTexto) && obligatorio(c.precio, esPositivo) && Array.isArray(c.items) && c.items.length > 0 && esLista(c.items, (i) => obligatorio(i.cantidad, esPositivo) && i.cantidad > 0),
-  compat: (c) => obligatorio(c.tipo, esTexto) && Array.isArray(c.modelos) && c.modelos.length > 0 && c.modelos.every((m) => typeof m === "string"),
+  compat: (c) => obligatorio(c.tipo, esTexto) && Array.isArray(c.modelos) && c.modelos.length > 0 && c.modelos.every((m) => typeof m === "string") && esLista(c.articulos, esTexto),
   notas: (n) => obligatorio(n.titulo, esTexto) && obligatorio(n.html, esTexto) && obligatorio(n.editada, esFecha),
   equipo: (e) => obligatorio(e.nombre, esTexto) && ["dueño", "vendedor", "tecnico"].includes(e.rol),
   fotos: (f) => obligatorio(f.data, esImagen),
@@ -401,17 +401,18 @@ VISTAS.ajustes = {
           h("p", { clase: "nota" }, sesion ? "Estos permisos los revisa la nube: quien no puede ver los costos no los recibe en su equipo." : "El PIN ordena quien ve que en este aparato. No reemplaza el bloqueo de pantalla del telefono o la computadora.")],
         (d) => ({ permisos: Object.fromEntries(["vendedor", "tecnico"].map((rol) => [rol, PERMISOS.map((p) => p[0]).filter((p) => d[rol + "_" + p])])) })),
 
-        bloque("Comisiones", "Porcentaje de la ganancia. Se aplica a lo nuevo: las ventas ya hechas conservan el suyo. En reparaciones se fija al asignar el tecnico.", [
-          dos(campo("Ventas de Tienda (%)", entradaEntero("telefonos", cfg.comision.telefonos, { max: 100, step: "0.01" })), campo("Ventas de Piezas (%)", entradaEntero("piezas", cfg.comision.piezas, { max: 100, step: "0.01" }))), campo("Tecnicos, por reparacion (%)", entradaEntero("tecnico", cfg.comision.tecnico, { max: 100, step: "0.01" }))],
-        (d) => { const p = (x) => Math.min(100, Math.max(0, numero(x))); return { comision: { telefonos: p(d.telefonos), piezas: p(d.piezas), tecnico: p(d.tecnico) } }; }),
+        bloque("Comisiones", "Porcentaje de la ganancia. Se aplica a lo nuevo: las ventas ya hechas conservan el suyo. En reparaciones se fija al asignar el tecnico. Una pieza vendida sin instalar no da comision.", [
+          dos(campo("Vendedor, por ventas de Tienda (%)", entradaEntero("telefonos", cfg.comision.telefonos, { max: 100, step: "0.01" })), campo("Tecnico, por instalar o reparar (%)", entradaEntero("instalacion", cfg.comision.instalacion, { max: 100, step: "0.01" })))],
+        (d) => { const p = (x) => Math.min(100, Math.max(0, numero(x))); return { comision: { telefonos: p(d.telefonos), instalacion: p(d.instalacion) } }; }),
 
         bloque("Listas: categorias, gastos y servicios", "Una por linea. Quitar una categoria no borra sus articulos.", [
           dos(campo("Categorias de Tienda", area("tel", cfg.categorias.telefonos.join("\n"), { rows: 8 })), campo("Categorias de Piezas", area("pie", cfg.categorias.piezas.join("\n"), { rows: 8 }))),
+          campo("Categorias de Consumibles", area("con", cfg.categorias.consumibles.join("\n"), { rows: 6 })),
           dos(campo("Tipos de gasto", area("gas", cfg.categoriasGasto.join("\n"), { rows: 7 })), campo("Servicios de reparacion", area("ser", cfg.servicios.join("\n"), { rows: 7 })))],
         async (d) => {
-          const l = [d.tel, d.pie, d.gas, d.ser].map(separarComas);
+          const l = [d.tel, d.pie, d.gas, d.ser, d.con].map(separarComas);
           if (l.some((x) => x.length === 0)) { await avisar("Cada lista necesita al menos una opcion."); return null; }
-          return { categorias: { telefonos: l[0], piezas: l[1] }, categoriasGasto: l[2], servicios: l[3] };
+          return { categorias: { telefonos: l[0], piezas: l[1], consumibles: l[4] }, categoriasGasto: l[2], servicios: l[3] };
         }),
 
         bloque("Caja, plazos y clientes", null, [

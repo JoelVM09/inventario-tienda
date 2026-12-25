@@ -43,9 +43,14 @@ Base IndexedDB: `vm_movil_bd` sin nube, y `vm_nube_<cuenta>` para cada cuenta qu
 - Una devolucion que vuelve al stock no cuesta; una unidad dañada si cuenta como perdida. En fiados, primero baja la deuda.
 - Ventas sin costo guardado: ganancia `null`. No se inventa.
 - Reparaciones: `precio` es el total al cliente; ganancia = precio menos costo de piezas. Cuentan el dia que se entregan.
-- Comision: tienda 40%, piezas 50%, tecnicos 0% hasta que el usuario lo defina. Lo fiado y las reparaciones cuentan al terminar de pagarse.
+- Comision: el vendedor gana 40% de la ganancia en Tienda. El tecnico gana 50% (`cfg.comision.instalacion`) de la ganancia de cada pieza que instala y de cada reparacion. Lo fiado y las reparaciones cuentan al terminar de pagarse.
+- El precio de una pieza es **con instalacion**. En la caja hay que elegir quien la instala; el articulo vendido guarda `tecnico` y `comisionPct`. Con "Sin instalacion" no da comision a nadie.
+- La comision del vendedor se marca pagada en la venta (`comisionPagada`); la del tecnico, en el articulo vendido. Usar `itemPagado` y `algunaComisionPagada`.
+- Las ventas de piezas hechas antes de diciembre de 2026 conservan la comision del vendedor. Una reparacion abierta con 0% toma el porcentaje actual al entregarse.
+- **Consumibles** (estaño, flux, pinzas...) son articulos con `inventario: "consumibles"`: no se venden, no entran en compras, combos ni reparaciones (`seVende(a)`). Su compra se puede anotar como gasto, y solo asi baja la ganancia.
+- La caja se abre con un toque usando lo contado en el ultimo cierre, y se cierra con un toque si cuadra.
 - Ganancia real = ganancia bruta menos gastos menos comisiones. Las compras de mercancia no son gasto (ya cuentan como costo).
-- Recibir una compra actualiza el costo con el promedio ponderado.
+- Recibir una compra actualiza el costo con el promedio ponderado. Un producto creado desde la orden se guarda junto con ella, con cantidad 0.
 - La clave del telefono se borra al entregar o cancelar.
 - Sin nube, los PIN solo ordenan quien ve que. Con nube, los permisos los revisa el servidor.
 
@@ -62,6 +67,13 @@ Base IndexedDB: `vm_movil_bd` sin nube, y `vm_nube_<cuenta>` para cada cuenta qu
 - El registro esta cerrado con un disparador en `auth.users`: tampoco se pueden crear usuarios desde el panel de Supabase, solo con codigo.
 - Los cambios de la base van en un archivo nuevo de `supabase/migrations`. La clave `sb_publishable` puede ser publica; la `secret` jamas va en el codigo.
 
+## Compatibilidad
+
+- Dos secciones (`SECCIONES_COMPAT`): accesorios y piezas. `Pieza` es el tipo unico que habia antes: se sigue mostrando en piezas.
+- Un grupo de piezas puede llevar `articulos: [ids]`, las piezas del inventario que sirven para esos modelos.
+- Pantallas y baterias se sugieren solas por el modelo; un flex u otra pieza, solo si esta enlazada (puede ser cualquier cosa).
+- En accesorios, "A15 5G" tambien encuentra "A15". En piezas no: por dentro son distintos.
+
 ## Lista sugerida de compatibilidad (js/14-lista-compat.js)
 
 - Fuentes (diciembre de 2026): cristales segun la lista del fabricante Mietubl (mietubl.com/News/389.html), combouniversal.com, sandipsarkar.com, magboss.pl y Belkin; covers segun tiendas que venden uno mismo para varios modelos.
@@ -69,6 +81,11 @@ Base IndexedDB: `vm_movil_bd` sin nube, y `vm_nube_<cuenta>` para cada cuenta qu
 - Quedaron fuera por contradicciones: covers A35/A55, A05/A05s, A15/A25, iPhone 15/16 y Redmi 9A/10A.
 - El id sale del tipo y de los dos primeros modelos (`sug-...`): **no cambiar esos dos en un grupo ya publicado**, o volveria a salir como nuevo.
 - Una sugerencia no se borra: se marca `descartado` para que no vuelva a cargarse.
+
+## Notas
+
+- Deshacer y rehacer son propios (`historialNota`): los del navegador comparten historial con el buscador.
+- El resaltado del buscador usa `CSS.highlights`: no cambia el texto, asi nunca se guarda en la nota.
 
 ## Pendiente
 

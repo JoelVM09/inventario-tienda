@@ -48,8 +48,9 @@ function cambioCarrito() {
 
 async function agregarAlCarrito(a, imei) {
   a = buscar("articulos", a.id);
+  if (a && !seVende(a)) return mostrarAviso("Es un consumible: no se vende en la caja");
   if (!a || a.cantidad - cantidadEnCarrito(a.id) <= 0) return mostrarAviso("No quedan mas unidades");
-  if (a.precio === 0 && !(await confirmar('"' + nombreCompleto(a) + '" no tiene precio de venta. Se agregaria en $0.00.', "Agregar igual"))) return;
+  if (a.precio === 0 && !(await confirmar('"' + nombreCompleto(a) + '" no tiene ' + nombrePrecio(a.inventario).toLowerCase() + '. Se agregaria en $0.00.', "Agregar igual"))) return;
   let linea = carrito.lineas.find((l) => l.id === a.id && !l.combo);
   if (a.porImei) {
     const puestos = new Set(linea?.imeis);
@@ -103,7 +104,7 @@ VISTAS.caja = {
 
     const pintarProductos = () => {
       const combos = db.combos.filter((c) => coincide(buscador.value, c.nombre, "combo")).sort(porNombre);
-      const articulos = db.articulos.filter((a) => coincide(buscador.value, textoArticulo(a)))
+      const articulos = db.articulos.filter((a) => seVende(a) && coincide(buscador.value, textoArticulo(a)))
         .sort((a, b) => (a.cantidad === 0) - (b.cantidad === 0) || porNombre(a, b));
       listaPorPartes(resultados, [...combos, ...articulos], (x) => {
         if (x.items) return h("button", { type: "button", clase: "producto combo", disabled: combosPosibles(x) < 1, onclick: () => agregarCombo(x) },
@@ -172,8 +173,10 @@ VISTAS.caja = {
       cambioCarrito();
       tabs.replaceChildren(pestanas([["productos", "Productos"], ["carrito", "Carrito (" + unidadesCarrito() + ") " + moneda(totalCarrito())]], caraCaja, verCara));
       tabs.className = "solo-movil";
-      estadoCaja.replaceChildren(...(turnoAbierto() || !puede("turno") ? [] : [
-        h("a", { clase: "nota-aviso", href: "#/turno" }, icono("alerta"), "La caja no esta abierta. Abrela para poder cuadrar al final del dia.")]));
+      const t = turnoAbierto();
+      estadoCaja.replaceChildren(...(!puede("turno") ? [] : [t
+        ? h("div", { clase: "caja-barra abierta" }, h("span", null, "Caja abierta. En la gaveta: ", h("b", null, moneda(efectivoEsperado(t)))), boton("Cerrar caja", "secundario", cerrarCaja))
+        : h("div", { clase: "caja-barra" }, h("span", null, "La caja no esta abierta."), botonesAbrir())]));
       pintarProductos();
       pintarCarrito();
     };
@@ -228,7 +231,17 @@ function filaCarrito(l) {
         h("div", { clase: "contador" }, h("button", { type: "button", clase: "secundario", "aria-label": "Quitar una unidad", onclick: () => cambiar(-1) }, "\u2212"),
           h("span", null, String(l.cantidad)),
           h("button", { type: "button", clase: "secundario", "aria-label": "Agregar una unidad", disabled: cantidadEnCarrito(a.id) >= a.cantidad, onclick: () => cambiar(1) }, "+")),
-        valor, tipo));
+        valor, tipo),
+    a.inventario === "piezas" && quienInstala(l, a));
+}
+// Una pieza se cobra con instalacion: hay que decir quien la instala (gana su parte) o que se vende sola
+const SIN_INSTALAR = "-";
+function quienInstala(l, a) {
+  const nombres = tecnicos();
+  if (nombres.length === 0) return h("small", { clase: "linea-instala" }, "Sin tecnicos registrados. Agregalos en Ajustes, Equipo y permisos, para calcular su parte.");
+  if (l.tecnico && l.tecnico !== SIN_INSTALAR && !nombres.includes(l.tecnico)) l.tecnico = "";
+  return h("div", { clase: "linea-instala" }, lista("tecnico", [["", "Quien la instala?"], ...nombres.map((n) => [n, "Instala " + n]), [SIN_INSTALAR, "Sin instalacion"]], l.tecnico || "",
+    { "aria-label": "Quien instala " + a.nombre, onchange: (ev) => { l.tecnico = ev.target.value; cambioCarrito(); } }));
 }
 
 const buscarCliente = (nombre) => db.clientes.find((c) => simple(c.nombre).trim() === simple(nombre).trim());
@@ -239,6 +252,8 @@ async function finalizarVenta(abonoEscrito) {
   if (cfg.exigirCaja && !turnoAbierto()) return avisar("Abre la caja antes de vender. Esta en Caja y gastos.");
   if (!carrito.vendedor && vendedores().length > 0) return avisar("Elige el vendedor antes de cobrar.");
   const lineas = carrito.lineas.map((l) => ({ ...l, a: buscar("articulos", l.id), precio: precioLinea(l) }));
+  const sinDecir = tecnicos().length > 0 && lineas.find((l) => l.a.inventario === "piezas" && !(l.tecnico === SIN_INSTALAR || tecnicos().includes(l.tecnico)));
+  if (sinDecir) return avisar('Elige quien instala "' + nombreCompleto(sinDecir.a) + '", o marca "Sin instalacion".');
   const conPerdida = lineas.filter((l) => l.precio < l.a.costo);
   if (conPerdida.length > 0 && !(await confirmar("Se venderia por debajo del costo: " + conPerdida.map((l) => l.a.nombre).join(", ") + ".", "Autorizar"))) return;
 
@@ -258,8 +273,9 @@ async function finalizarVenta(abonoEscrito) {
     numero: siguiente("ventas", "numero", (v) => v.inventario !== "piezas"),
     cliente: nombre, clienteId: buscarCliente(nombre)?.id || "", vendedor: carrito.vendedor, metodo: carrito.metodo, turnoId: turnoAbierto()?.id || null,
     items: lineas.map((l) => ({
+      ...(l.a.inventario === "piezas" && tecnicos().includes(l.tecnico) ? { tecnico: l.tecnico, comisionPct: cfg.comision.instalacion } : { comisionPct: l.a.inventario === "piezas" ? 0 : cfg.comision.telefonos }),
       id: l.id, nombre: nombreCompleto(l.a), categoria: l.a.categoria, inventario: l.a.inventario, cantidad: l.cantidad, precio: l.precio, precioLista: l.a.precio,
-      rebaja: r2(Math.max(0, l.a.precio - l.precio)), costo: l.a.costo, comisionPct: cfg.comision[l.a.inventario],
+      rebaja: r2(Math.max(0, l.a.precio - l.precio)), costo: l.a.costo,
       ...(l.a.garantiaDias ? { garantiaDias: l.a.garantiaDias } : {}), ...(l.a.porImei ? { imeis: [...l.imeis] } : {}), ...(l.combo ? { combo: l.combo.nombre } : {}),
     })),
   };
@@ -318,7 +334,7 @@ VISTAS.turno = {
           h("div", null, h("h2", null, t ? "Caja abierta" : "Caja cerrada"),
             h("p", null, t ? "Desde " + formatoFecha(t.apertura) + (t.usuario ? " por " + t.usuario : "") : "Abre la caja con el efectivo que tienes para dar devuelta.")),
           t && h("strong", null, moneda(efectivoEsperado(t)), h("small", null, "efectivo que debe haber")),
-          t ? boton("Cerrar y cuadrar", "rojo", () => cerrarCaja(t)) : boton("Abrir caja", "rojo", abrirTurno)),
+          t ? boton("Cerrar caja", "rojo", cerrarCaja) : botonesAbrir()),
         h("div", { clase: "acciones-vista" }, boton("+ Registrar gasto", "", nuevoGasto),
           boton("Entrada de dinero", "secundario", () => moverEfectivo("entrada")), boton("Retiro de dinero", "secundario", () => moverEfectivo("retiro"))),
         h("div", { clase: "datos" },
@@ -329,7 +345,7 @@ VISTAS.turno = {
       listaPorPartes(listaMovs, movs, renglonDinero, "Todavia no hay movimientos.");
       listaPorPartes(cierres, db.turnos.filter((x) => x.cierre).sort((a, b) => Date.parse(b.cierre) - Date.parse(a.cierre)), (x) =>
         h("button", { type: "button", clase: "fila-elegir", onclick: () => verCierre(x) },
-          h("span", null, h("strong", null, formatoFecha(x.cierre)), h("small", null, "Esperado " + moneda(x.esperado) + ", contado " + moneda(x.contado))),
+          h("span", null, h("strong", null, formatoFecha(x.cierre)), h("small", null, "Abrio con " + moneda(x.fondo) + ", cerro con " + moneda(x.contado))),
           pastilla(x.diferencia === 0 ? "Cuadrada" : (x.diferencia > 0 ? "Sobran " : "Faltan ") + moneda(Math.abs(x.diferencia)), x.diferencia === 0 ? "verde" : x.diferencia > 0 ? "ambar" : "rojo")),
       "Todavia no hay cierres.", 10);
     };
@@ -338,16 +354,31 @@ VISTAS.turno = {
   },
 };
 
+const ultimoCierre = () => db.turnos.filter((t) => t.cierre).sort((a, b) => Date.parse(b.cierre) - Date.parse(a.cierre))[0];
+let abriendo = false; // evita abrir dos veces con un doble toque
+async function abrirCon(fondo) {
+  if (abriendo || turnoAbierto()) return;
+  abriendo = true;
+  try {
+    await guardar({ turnos: [{ id: nuevoId(), apertura: ahoraISO(), usuario: usuarioNombre(), fondo: r2(fondo) }] });
+  } catch (error) {
+    return avisar("No se pudo abrir la caja.\n" + (error?.message || ""));
+  } finally { abriendo = false; }
+  refrescar();
+  mostrarAviso("Caja abierta con " + moneda(fondo));
+}
+// Un toque: abre con lo que quedo en el ultimo cierre
+function botonesAbrir() {
+  const ultimo = ultimoCierre();
+  return ultimo ? [boton("Abrir con " + moneda(ultimo.contado), "rojo", () => abrirCon(ultimo.contado)), boton("Otro monto", "secundario", abrirTurno)] : [boton("Abrir caja", "rojo", abrirTurno)];
+}
+
 function abrirTurno() {
-  const ultimo = db.turnos.filter((t) => t.cierre).sort((a, b) => Date.parse(b.cierre) - Date.parse(a.cierre))[0];
+  const ultimo = ultimoCierre();
   formulario({
     titulo: "Abrir caja", guardar: "Abrir caja", ancho: "chica",
     campos: [campo("Efectivo inicial", entradaDinero("fondo", "", { required: true }), ultimo ? "Al ultimo cierre habia " + moneda(ultimo.contado) + "." : "El dinero que hay ahora en la gaveta.")],
-    async alGuardar(d) {
-      if (turnoAbierto()) return;
-      await guardar({ turnos: [{ id: nuevoId(), apertura: ahoraISO(), usuario: usuarioNombre(), fondo: r2(numero(d.fondo)) }] });
-      refrescar();
-    },
+    async alGuardar(d) { await abrirCon(numero(d.fondo)); },
   });
 }
 
@@ -360,24 +391,43 @@ const resumenTurno = (t) => {
     METODOS.slice(1).map(([id, n]) => h("p", null, n + " (no esta en la gaveta)", h("b", null, moneda(porMetodo(movs, id))))));
 };
 
-function cerrarCaja(t) {
+// Muestra el total que debe haber. Si coincide, se cierra con un toque; si no, se escribe lo contado.
+function cerrarCaja() {
+  const t = turnoAbierto();
+  if (!t) return;
+  const esperado = efectivoEsperado(t);
+  const movs = dineroDe(t);
   const dif = h("p", { clase: "devuelta" });
   const contado = entradaDinero("contado", "", { required: true });
-  const diferencia = () => r2(numero(contado.value) - efectivoEsperado(t));
+  const nota = area("nota", "", { rows: 2, placeholder: "Por ejemplo, por que falta o sobra" });
   contado.addEventListener("input", () => {
-    const n = diferencia();
+    const n = r2(numero(contado.value) - esperado);
     dif.textContent = contado.value === "" ? "" : n === 0 ? "Cuadra perfecto" : (n > 0 ? "Sobran " : "Faltan ") + moneda(Math.abs(n));
+    dif.classList.toggle("malo", n < 0 && contado.value !== "");
   });
-  formulario({
-    titulo: "Cerrar y cuadrar", guardar: "Cerrar caja", ancho: "chica",
-    campos: [resumenTurno(t), campo("Efectivo contado en la gaveta", contado), dif, campo("Nota", area("nota", "", { rows: 2, placeholder: "Por ejemplo, por que falta o sobra" }))],
-    async alGuardar(d) {
-      const cerrado = { ...t, cierre: ahoraISO(), cerradoPor: usuarioNombre(), esperado: efectivoEsperado(t), contado: r2(numero(d.contado)), diferencia: diferencia(), nota: d.nota };
-      await guardar({ turnos: [cerrado] });
-      refrescar();
-      verCierre(cerrado);
-      if (cfg.respaldo.cada === "cierre") respaldoAutomatico(true);
-    },
+  const cerrar = async (monto) => {
+    const actual = buscar("turnos", t.id);
+    if (!actual || actual.cierre) { await avisar("Esta caja ya se cerro en otro equipo."); return; }
+    const debe = efectivoEsperado(actual); // por si entro una venta de otro equipo mientras contabas
+    const diferencia = r2(monto - debe);
+    await guardar({ turnos: [{ ...actual, cierre: ahoraISO(), cerradoPor: usuarioNombre(), esperado: debe, contado: r2(monto), diferencia, nota: nota.value.trim() }] });
+    refrescar();
+    mostrarAviso("Caja cerrada con " + moneda(monto) + (diferencia === 0 ? ". Cuadra perfecto" : (diferencia > 0 ? ". Sobran " : ". Faltan ") + moneda(Math.abs(diferencia))));
+    if (cfg.respaldo.cada === "cierre") respaldoAutomatico(true);
+  };
+  const exacto = boton("Cuadra: cerrar con " + moneda(esperado), "rojo grande", async () => {
+    exacto.disabled = true;
+    try { await cerrar(esperado); f.cerrar(); } catch (error) { await avisar("No se pudo cerrar la caja.\n" + (error?.message || "")); } finally { exacto.disabled = false; }
+  });
+  const f = formulario({
+    titulo: "Cerrar caja", guardar: "Cerrar con lo que conte", ancho: "chica",
+    campos: [
+      h("div", { clase: "resultado-grande" }, h("span", null, "Debe haber en la gaveta"), h("strong", null, moneda(esperado)),
+        h("small", null, "Abriste con " + moneda(t.fondo) + METODOS.slice(1).map(([id, n]) => ". " + n + " " + moneda(porMetodo(movs, id))).join(""))),
+      esperado >= 0 && exacto,
+      campo("Si no cuadra, escribe lo que contaste", contado), dif,
+      h("details", { clase: "mas-datos" }, h("summary", null, "Detalle y nota"), resumenTurno(t), campo("Nota", nota))],
+    alGuardar: (d) => cerrar(numero(d.contado)),
   });
 }
 

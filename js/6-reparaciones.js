@@ -145,7 +145,7 @@ function editarOrden(o, inicial = {}) {
         accesorios: [...ACCESORIOS.filter((_, n) => d["acc" + n]), ...separarComas(d.accOtros)], servicio: d.servicio, tecnico: d.tecnico,
         precio, aprobado: d.aprobado, fechaAprobado: d.aprobado ? a.fechaAprobado || ahoraISO() : "", fechaPrometida: d.fechaPrometida, garantiaDias: Math.round(numero(d.garantiaDias)), pruebasEntrada: leerPruebas(d, "rec"),
       };
-      if (d.tecnico !== a.tecnico || !o) datos.tecnicoPct = cfg.comision.tecnico;
+      if (d.tecnico !== a.tecnico || !o) datos.tecnicoPct = cfg.comision.instalacion;
       if (verClave) datos.clave = d.pin || d.patron ? { pin: d.pin, patron: d.patron } : null;
       let orden;
       if (actual) {
@@ -314,6 +314,7 @@ function entregarOrden(o) {
         estado: "entregado", fechaEntrega: fecha, pruebasSalida: leerPruebas(d, "sal"), firmaEntrega: firma.leer(), clave: null, // la clave se borra al entregar
         pagos: monto > 0 ? [...o.pagos, { fecha, monto, metodo: d.metodo }] : o.pagos,
       });
+      if (nueva.tecnico && !nueva.tecnicoPct) nueva.tecnicoPct = cfg.comision.instalacion; // recibida cuando los tecnicos tenian 0%
       if (saldoOrden(nueva) === 0) nueva.fechaPagado = fecha;
       await guardar({ ordenes: [nueva], dinero: monto > 0 ? [anotarDinero("reparacion", monto, d.metodo, "Pago " + folio(o) + " de " + o.cliente, { ref: o.id })] : [] });
       refrescar();
