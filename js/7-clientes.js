@@ -83,6 +83,8 @@ function editarCliente(c, inicial = {}) {
         dos(campo("Telefono (WhatsApp)", entrada("telefono", a.telefono, { type: "tel", maxlength: 30 })), campo("Cedula o RNC", entrada("cedula", a.cedula, { maxlength: 30 }))),
         campo("Correo", entrada("correo", a.correo, { type: "email" })), campo("Direccion", entrada("direccion", a.direccion, { maxlength: 200 })),
         campo("Etiquetas", entrada("etiquetas", a.etiquetas, { placeholder: "mayorista, tecnico" }), "Separadas por coma."), campo("Notas", area("notas", a.notas)),
+        cfg.referidos.activo && campo("Quien lo recomendo", entrada("recomendo", a.referidoPor ? buscar("clientes", a.referidoPor)?.nombre : "", { list: "clientes-recomiendan" }), "Gana " + cfg.referidos.puntos + " puntos cuando este cliente haga su primera compra."),
+        cfg.referidos.activo && h("datalist", { id: "clientes-recomiendan" }, db.clientes.filter((x) => x.id !== c?.id).map((x) => h("option", { value: x.nombre }))),
       ],
       extra: c && boton("Eliminar cliente", "secundario peligro", async () => {
         if (!(await confirmar('Eliminar a "' + c.nombre + '"?\nSus ventas y reparaciones no se borran.', "Eliminar", true))) return;
@@ -93,7 +95,13 @@ function editarCliente(c, inicial = {}) {
       async alGuardar(d) {
         const igual = db.clientes.find((x) => x.id !== c?.id && simple(x.nombre) === simple(d.nombre));
         if (igual) { await avisar("Ya existe un cliente con ese nombre. Agrega un apellido o apodo para distinguirlos."); return false; }
-        guardado = { ...(c ? buscar("clientes", c.id) : { id: nuevoId(), creado: ahoraISO() }), ...d };
+        const { recomendo, ...datos } = d, actual = c && buscar("clientes", c.id);
+        if (recomendo !== undefined) {
+          const quien = recomendo && buscarCliente(recomendo);
+          if (recomendo && (!quien || quien.id === c?.id)) { await avisar("No hay ningun otro cliente que se llame " + recomendo + "."); return false; }
+          Object.assign(datos, quien ? { referidoPor: quien.id, referidoPremio: actual?.referidoPor === quien.id ? actual.referidoPremio : cfg.referidos.puntos } : { referidoPor: "", referidoPremio: 0 });
+        }
+        guardado = { ...(actual || { id: nuevoId(), creado: ahoraISO() }), ...datos };
         await guardar({ clientes: [guardado] });
         refrescar();
       },
@@ -117,6 +125,7 @@ function dibujarCliente(cont, id) {
         c.telefono && h("a", { clase: "boton secundario", href: "tel:" + c.telefono.replace(/[^\d+]/g, "") }, "Llamar"),
         puede("reparaciones") && boton("Recibir equipo", "secundario", () => editarOrden(null, { cliente: c.nombre, telefono: c.telefono })), boton("Editar", "secundario", () => editarCliente(c))),
       h("div", { clase: "datos" }, dato("Gastado", moneda(x.gastado)), dato("Compras", String(x.ventas.length)), dato("Reparaciones", String(x.ordenes.length)), x.debe > 0 && dato("Debe", moneda(x.debe), "ambar")),
+      zonaPuntos(c),
       h("section", { clase: "ficha" }, h("h3", null, "Seguimiento"),
         c.seguimiento?.fecha ? h("p", null, pastilla(formatoDia(c.seguimiento.fecha), c.seguimiento.fecha <= fechaLocal() ? "rojo" : "azul"), " " + c.seguimiento.texto) : h("p", { clase: "nota" }, "Sin recordatorios. Programa uno y te avisa en el panel."),
         c.notas && h("p", { clase: "comentario" }, c.notas),

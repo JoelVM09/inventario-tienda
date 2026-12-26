@@ -5,10 +5,11 @@ const BD_LOCAL = "vm_movil_bd"; // la de siempre, sin nube
 const sesion = (() => { try { return JSON.parse(localStorage.getItem("vm_sesion")); } catch { return null; } })();
 const BD_NOMBRE = sesion ? "vm_nube_" + sesion.uid : BD_LOCAL;
 const serieEquipo = () => (sesion && localStorage.getItem("vm_serie")) || ""; // letra de este equipo para numerar
-const BD_VERSION = 1;
+const BD_VERSION = 2; // sube cuando hay tablas nuevas
 // Estas tablas se cargan en memoria al abrir la app
 const TABLAS = ["articulos", "ventas", "clientes", "ordenes", "dinero", "turnos", "movimientos",
-  "proveedores", "compras", "combos", "compat", "notas", "equipo"];
+  "proveedores", "compras", "combos", "compat", "notas", "equipo",
+  "espera", "suspendidas", "cotizaciones", "donantes", "fijos", "precios", "plantillas"];
 // Estas se leen solo cuando hacen falta, porque pesan mas
 const TABLAS_APARTE = ["fotos", "copias", "meta"];
 
@@ -19,10 +20,12 @@ function abrirBD() {
   if (!bdPromesa) {
     bdPromesa = new Promise((resolver, rechazar) => {
       const p = indexedDB.open(BD_NOMBRE, BD_VERSION);
-      p.onupgradeneeded = () => {
+      p.onupgradeneeded = (ev) => {
         for (const t of [...TABLAS, ...TABLAS_APARTE, ...(sesion ? ["salida"] : [])]) { // "salida": cambios que faltan por subir
           if (!p.result.objectStoreNames.contains(t)) p.result.createObjectStore(t, { keyPath: "id" });
         }
+        // Con la version anterior este equipo pudo saltarse registros de las tablas nuevas: se baja todo otra vez
+        if (sesion && ev.oldVersion === 1) p.transaction.objectStore("meta").put({ id: "nube", rev: 0, firma: null });
       };
       p.onsuccess = () => {
         p.result.onversionchange = () => p.result.close(); // deja que otra pestaña actualice la base
@@ -119,8 +122,23 @@ if (canal) canal.onmessage = esperar(async () => { await cargarTodo(); refrescar
 // ----- Configuracion -----
 const DEFECTOS = {
   negocio: { nombre: "VM Movil", lema: "Venta, reparacion y desbloqueo", telefono: "", direccion: "", rnc: "", logo: "", color: "#0f5fae" },
-  recibo: { papel: "carta", mensaje: "Gracias por su compra", garantiaVenta: "", garantiaReparacion: "", mostrarLogo: true, mostrarVendedor: true },
-  etiqueta: { ancho: 50, alto: 30, precio: true, nombre: true },
+  recibo: { papel: "carta", mensaje: "Gracias por su compra", garantiaVenta: "", garantiaReparacion: "", mostrarLogo: true, mostrarVendedor: true,
+    cubre: "La garantia cubre solo la pieza cambiada y la mano de obra. No cubre golpes, humedad ni otras fallas." },
+  etiqueta: { ancho: 50, alto: 30, precio: true, nombre: true, codigo: "barras" },
+  bancos: ["Banreservas", "Popular", "BHD"], // cada uno sale como una forma de pago por transferencia
+  garantias: { accesorios: 0, reparacion: 30 }, // dias, cuando el articulo no tiene los suyos
+  deposito: 50, // % que se sugiere pedir antes de comprar o cambiar una pieza
+  puntos: { activo: false, porCada: 100, valor: 1 }, // un punto por cada $100; cada punto vale $1
+  referidos: { activo: false, puntos: 50 },
+  catalogo: { activo: false, precios: true, mensaje: "" },
+  calidadObligatoria: true,
+  calidad: [
+    { servicio: "Cambio de pantalla", pruebas: ["Tactil en toda la pantalla", "Brillo y colores", "Camara frontal", "Sensor de proximidad", "Auricular", "Marco bien pegado"] },
+    { servicio: "Cambio de bateria", pruebas: ["Enciende y carga", "El porcentaje sube", "No se calienta", "Tapa bien pegada"] },
+    { servicio: "Puerto de carga", pruebas: ["Carga con cable", "Conecta a la computadora", "Microfono", "Señal"] },
+    { servicio: "Placa", pruebas: ["Enciende", "Carga", "Señal y llamada", "WiFi y Bluetooth", "Camaras", "No se calienta"] },
+    { servicio: "Otros", pruebas: ["Enciende", "Pantalla y tactil", "Carga", "Llamada", "Camaras"] },
+  ],
   prefijo: "1", // codigo de pais para WhatsApp
   plantillas: {
     listo: "Hola {cliente}, le escribimos de {negocio}. Su {equipo} (orden {folio}) ya esta listo para retirar. Saldo pendiente: {saldo}.",
@@ -203,22 +221,26 @@ function moverStock(cambios, motivo) {
     const n = normalizar({
       ...base,
       cantidad: base.cantidad + c.cantidad,
-      costo: c.costo ?? base.costo,
+      costo: c.costo ?? base.costo, ...(c.lote && { lote: c.lote }),
       imeis: [...base.imeis.filter((i) => !quitar.has(i.imei)), ...(c.poner || []).map((imei) => ({ imei }))],
     });
     if (n.cantidad < 0 && c.cantidad < 0) throw new Error("No hay stock suficiente de " + nombreCompleto(base) + ".");
     nuevos.set(c.id, n);
     movimientos.push({
       id: nuevoId() + movimientos.length, fecha: ahoraISO(), articuloId: c.id, nombre: nombreCompleto(base),
-      cambio: n.cantidad - base.cantidad, queda: n.cantidad, motivo, usuario: usuarioNombre(),
+      cambio: n.cantidad - base.cantidad, queda: n.cantidad, motivo: c.motivo || motivo, usuario: usuarioNombre(),
     });
   }
   return { articulos: [...nuevos.values()], movimientos, faltantes };
 }
 
 // ----- Dinero: cada entrada o salida queda anotada (con esto se cuadra la caja) -----
-const METODOS = [["efectivo", "Efectivo"], ["tarjeta", "Tarjeta"], ["transferencia", "Transferencia"]];
-const nombreMetodo = (m) => (METODOS.find((x) => x[0] === m) || ["", m || "Efectivo"])[1];
+// Una transferencia guarda el banco en el mismo metodo: "transf:Popular"
+const METODOS_FIJOS = { efectivo: "Efectivo", tarjeta: "Tarjeta", transferencia: "Transferencia", interno: "Sin mover dinero" };
+const metodos = () => [["efectivo", "Efectivo"], ["tarjeta", "Tarjeta"], ...cfg.bancos.map((b) => ["transf:" + b, "Transferencia " + b]), ["transferencia", cfg.bancos.length ? "Transferencia, otro banco" : "Transferencia"]];
+const nombreMetodo = (m) => METODOS_FIJOS[m] || (m?.startsWith("transf:") ? "Transferencia " + m.slice(7) : m || "Efectivo");
+// Los que no van a la gaveta y tuvieron movimiento, aunque ese banco ya no este en la lista
+const otrosMetodos = (movs) => [...new Set(["tarjeta", "transferencia", ...movs.map((d) => d.metodo)])].filter((m) => m !== "efectivo" && m !== "interno" && movs.some((d) => d.metodo === m && d.monto !== 0));
 const turnoAbierto = () => db.turnos.find((t) => !t.cierre);
 // monto positivo = entra dinero, negativo = sale
 function anotarDinero(tipo, monto, metodo, detalle, extra) {
@@ -226,6 +248,46 @@ function anotarDinero(tipo, monto, metodo, detalle, extra) {
     id: nuevoId(), fecha: ahoraISO(), tipo, monto: r2(monto), metodo: metodo || "efectivo", detalle,
     turnoId: turnoAbierto()?.id || null, usuario: usuarioNombre(), ...extra,
   };
+}
+
+// ----- Dos bolsillos: el dinero de las ventas de accesorios y el de las reparaciones -----
+const AREAS = { ventas: "Accesorios y ventas", reparaciones: "Reparaciones y piezas", general: "General" };
+const areaInventario = (inventario) => (inventario === "piezas" || inventario === "consumibles" ? "reparaciones" : "ventas");
+const areaItem = (v, i) => areaInventario(i.inventario || v.inventario);
+const areaCompra = (c) => c.area || areaInventario(buscar("articulos", c.items[0]?.id)?.inventario);
+// Reparte un monto entre areas segun el peso de cada una; la ultima se queda con los centavos que sobren
+function repartir(monto, pesos) {
+  const r = { ventas: 0, reparaciones: 0, general: 0 };
+  const con = Object.entries(pesos).filter(([, n]) => n > 0);
+  const total = con.reduce((s, [, n]) => s + n, 0);
+  if (total === 0) return { ...r, general: monto };
+  let resto = monto;
+  con.forEach(([area, n], i) => { r[area] = i === con.length - 1 ? r2(resto) : r2((monto * n) / total); resto -= r[area]; });
+  return r;
+}
+// De que bolsillo es un movimiento de dinero. Una factura con cover y pantalla se reparte entre los dos.
+function areasDinero(d) {
+  if (d.partes) return repartir(d.monto, d.partes);
+  if (d.area in AREAS) return repartir(d.monto, { [d.area]: 1 });
+  const v = d.ref && buscar("ventas", d.ref);
+  if (v) { const p = {}; for (const i of v.items) { const a = areaItem(v, i); p[a] = (p[a] || 0) + i.precio * i.cantidad; } return repartir(d.monto, p); }
+  if (d.tipo === "reparacion" || d.tipo === "externo" || (d.ref && buscar("ordenes", d.ref))) return repartir(d.monto, { reparaciones: 1 });
+  const c = d.ref && buscar("compras", d.ref);
+  if (c) { if (c.area) return repartir(d.monto, { [c.area]: 1 }); const p = {}; for (const i of c.items) { const a = areaInventario(buscar("articulos", i.id)?.inventario); p[a] = (p[a] || 0) + i.costo * i.cantidad; } return repartir(d.monto, p); }
+  return repartir(d.monto, {});
+}
+// Lo que hay en cada bolsillo: el ultimo saldo escrito a mano (tipo "fondo") mas todo lo que se movio despues
+const puedeVerFondos = () => puede("turno") || puede("reportes");
+function saldoFondos() {
+  const inicio = {};
+  for (const d of db.dinero) if (d.tipo === "fondo" && (!inicio[d.area] || d.fecha > inicio[d.area].fecha)) inicio[d.area] = d;
+  const r = { ventas: inicio.ventas?.monto || 0, reparaciones: inicio.reparaciones?.monto || 0, general: inicio.general?.monto || 0 };
+  for (const d of db.dinero) {
+    if (d.tipo === "fondo") continue;
+    const p = areasDinero(d);
+    for (const a of Object.keys(r)) if (p[a] && (!inicio[a] || d.fecha > inicio[a].fecha)) r[a] = r2(r[a] + p[a]);
+  }
+  return r;
 }
 
 // ----- Reglas de las ventas -----
@@ -266,11 +328,17 @@ const ESTADOS_ORDEN = [
 const estadoOrden = (id) => ESTADOS_ORDEN.find((e) => e[0] === id) || ESTADOS_ORDEN[0];
 const enTaller = (o) => o.estado !== "entregado" && o.estado !== "cancelado";
 const conSerie = () => (serieEquipo() ? { serie: serieEquipo() } : {});
-const folio = (o) => "R-" + (o.serie || "") + String(o.folio).padStart(5, "0");
+// Varios equipos de un cliente en una sola orden comparten numero: R-00012, R-00012-2, R-00012-3
+const folio = (o) => "R-" + (o.serie || "") + String(o.folio).padStart(5, "0") + (o.sub ? "-" + o.sub : "");
+const grupoOrden = (o) => (o.grupo ? db.ordenes.filter((x) => x.grupo === o.grupo).sort((a, b) => (a.sub || 1) - (b.sub || 1)) : [o]);
+// Una orden puede llevar varias fallas, cada una con su precio. Las de antes tienen una sola.
+const trabajosOrden = (o) => (o.trabajos?.length && sumar(o.trabajos, (t) => t.precio) === r2(o.precio) ? o.trabajos : [{ servicio: o.servicio, falla: o.falla, precio: o.precio, garantiaDias: o.garantiaDias }]);
 const equipoTexto = (o) => [o.marca, o.modelo].filter(Boolean).join(" ") || "equipo";
 const pagadoOrden = (o) => sumar(o.pagos || [], (p) => p.monto);
 const saldoOrden = (o) => (o.estado === "cancelado" ? 0 : Math.max(0, r2(o.precio - pagadoOrden(o))));
-const costoPiezas = (o) => sumar(o.piezas || [], (p) => p.costo * p.cantidad);
+const costoExternos = (o) => sumar((o.externos || []).filter((x) => x.estado !== "cancelado"), (x) => x.costo);
+const costoPiezas = (o) => r2(sumar(o.piezas || [], (p) => p.costo * p.cantidad) + costoExternos(o)); // incluye lo que cobro otro taller
+const faltaDeposito = (o) => (enTaller(o) && !["listo"].includes(o.estado) && o.deposito > 0 ? Math.max(0, r2(Math.min(o.deposito, o.precio) - pagadoOrden(o))) : 0);
 const gananciaOrden = (o) => r2(o.precio - costoPiezas(o));
 const comisionOrden = (o) => (o.tecnico ? Math.round(Math.max(0, gananciaOrden(o)) * (o.tecnicoPct || 0)) / 100 : 0);
 
@@ -295,6 +363,7 @@ const usuarioNombre = () => (usuario ? usuario.nombre : "");
 const hayAcceso = () => !!sesion || db.equipo.some((e) => e.rol === "dueño" && e.pin && e.activo !== false);
 // Permisos especiales que no son una pantalla: costos, editar, anular, clave
 function puede(permiso) {
+  if (Array.isArray(permiso)) return permiso.some(puede);
   if (!hayAcceso()) return true;
   if (!usuario) return false;
   if (usuario.rol === "dueño") return true;

@@ -8,14 +8,19 @@ function avisosPendientes() {
   if (puede("reparaciones")) {
     const o = db.ordenes;
     const n = (fn) => o.filter(fn).length;
-    const vencidas = n((x) => diasListo(x) >= cfg.retiro.limite);
-    poner(vencidas, plural(vencidas, "equipo paso", "equipos pasaron") + " el plazo de " + cfg.retiro.limite + " dias sin retirar", "rojo", aOrdenes("olvidadas"));
-    const olvidadas = n((x) => diasListo(x) >= cfg.retiro.recordar) - vencidas;
+    const urgentes = n((x) => enTaller(x) && x.estado !== "listo" && x.urgente);
+    poner(urgentes, plural(urgentes, "reparacion urgente", "reparaciones urgentes"), "rojo", aOrdenes("urgentes"));
+    const vuelven = o.filter((x) => enTaller(x) && x.estado !== "listo" && reincidencia(x)?.misma);
+    poner(vuelven.length, vuelven.length === 1 ? equipoTexto(vuelven[0]) + " de " + vuelven[0].cliente + " volvio por la misma falla" : vuelven.length + " equipos volvieron por la misma falla", "rojo", () => { if (vuelven.length === 1) location.hash = "#/reparaciones/" + vuelven[0].id; else aOrdenes("taller")(); });
+    for (const d of PLAZOS_ABANDONO) { const x = n((y) => abandono(y) === d); poner(x, plural(x, "equipo abandonado", "equipos abandonados") + ": mas de " + d + " dias listo sin retirar", "rojo", aOrdenes("dias" + d)); }
+    const olvidadas = n((x) => diasListo(x) >= cfg.retiro.recordar && !abandono(x));
     poner(olvidadas, plural(olvidadas, "equipo listo", "equipos listos") + " sin retirar hace " + cfg.retiro.recordar + " dias o mas", "ambar", aOrdenes("olvidadas"));
     const atrasadas = n(atrasada);
     poner(atrasadas, plural(atrasadas, "reparacion atrasada", "reparaciones atrasadas"), "rojo", aOrdenes("atrasadas"));
     const pieza = n((x) => x.estado === "pieza");
     poner(pieza, plural(pieza, "equipo esperando pieza", "equipos esperando pieza"), "ambar", aOrdenes("pieza"));
+    const fuera = n(enOtroTaller);
+    poner(fuera, plural(fuera, "equipo", "equipos") + " en otro taller", "morado", aOrdenes("externos"));
   }
   const negativos = db.articulos.filter((a) => a.cantidad < 0);
   if (!puede("caja") && !puede("editar")) negativos.length = 0;
@@ -32,6 +37,9 @@ function avisosPendientes() {
     poner(de("agotado"), plural(de("agotado"), "articulo agotado", "articulos agotados") + " en " + INVENTARIOS[inv], "rojo", () => irAInventario({ estado: "agotado" }, inv));
     poner(de("bajo"), plural(de("bajo"), "articulo", "articulos") + " con stock bajo en " + INVENTARIOS[inv], "ambar", () => irAInventario({ estado: "bajo" }, inv));
   }
+  if (puede(VISTAS.espera.permiso)) { const x = esperasListas(); poner(x.length, x.length === 1 ? "Ya hay lo que esperaba " + x[0].cliente + ": " + x[0].que : "Ya hay lo que esperaban " + x.length + " clientes", "verde", () => { caraEspera = "abiertas"; location.hash = "#/espera"; }); }
+  if (puede("turno")) for (const f of porPagar()) poner(1, "Gasto fijo: " + textoFijo(f), f.proximo <= fechaLocal() ? "rojo" : "ambar", () => pagarFijo(f));
+  if (puede("caja") && db.suspendidas.length) poner(db.suspendidas.length, plural(db.suspendidas.length, "venta suspendida", "ventas suspendidas"), "azul", () => { location.hash = "#/caja"; verSuspendidas(); });
   if (puede("clientes")) for (const c of seguimientosHoy()) poner(1, "Contactar a " + c.nombre + ": " + c.seguimiento.texto, "azul", () => { location.hash = "#/clientes/" + c.id; });
   const t = turnoAbierto();
   if (puede("turno") && t && fechaLocal(t.apertura) !== fechaLocal()) poner(1, "La caja sigue abierta desde el " + formatoDia(t.apertura), "ambar", () => { location.hash = "#/turno"; });
@@ -54,7 +62,7 @@ VISTAS.panel = {
       const costos = puede("costos");
       const hoy = calcularReporte({ tipo: "hoy" });
       const mes = calcularReporte({ tipo: "mes" });
-      const activas = db.ordenes.filter(enTaller).sort((a, b) => (atrasada(b) ? 1 : 0) - (atrasada(a) ? 1 : 0) || Date.parse(a.fecha) - Date.parse(b.fecha));
+      const activas = db.ordenes.filter(enTaller).sort((a, b) => pesoOrden(b) - pesoOrden(a) || (atrasada(b) ? 1 : 0) - (atrasada(a) ? 1 : 0) || Date.parse(a.fecha) - Date.parse(b.fecha));
       rellenar(cont,
         h("div", { clase: "accesos" },
           puede("caja") && h("a", { clase: "acceso principal", href: "#/caja" }, icono("caja"), "Vender"),
@@ -64,13 +72,15 @@ VISTAS.panel = {
         puede("ventas") && h("section", { clase: "hoy" },
           h("div", { clase: "hoy-principal" }, h("span", null, "Ingresos de hoy"), h("strong", null, moneda(hoy.ingresos)),
             h("small", null, plural(hoy.ventas.length, "venta", "ventas") + " y " + plural(hoy.ordenes.filter((o) => o.estado === "entregado").length, "reparacion entregada", "reparaciones entregadas"))),
-          h("div", { clase: "datos" }, costos && dato("Ganancia de hoy", moneda(hoy.bruta), hoy.bruta < 0 ? "malo" : ""), costos && dato("Ingresos del mes", moneda(mes.ingresos)), costos && dato("Ganancia del mes", moneda(mes.bruta), mes.bruta < 0 ? "malo" : ""),
+          h("div", { clase: "datos" }, costos && dato("Ganancia de hoy", moneda(hoy.bruta), hoy.bruta < 0 ? "malo" : ""), costos && dato("Ingresos del mes", moneda(mes.ingresos)), costos && dato("Ganancia real del mes", moneda(mes.real), mes.real < 0 ? "malo" : ""),
+            costos && dato("Neta de ventas, mes", moneda(mes.areas.ventas.neta), mes.areas.ventas.neta < 0 ? "malo" : ""), costos && dato("Neta de reparaciones, mes", moneda(mes.areas.reparaciones.neta), mes.areas.reparaciones.neta < 0 ? "malo" : ""),
             h("a", { clase: "dato ambar", href: "#/pendientes" }, h("span", null, "Te deben"), h("strong", null, moneda(sumar(deudas(), (d) => d.saldo)))))),
         h("div", { clase: "columnas" },
           h("section", { clase: "ficha" }, h("h2", null, "Necesita tu atencion"), avisos.length ? h("div", { clase: "lista" }, avisos.map((a) => botonAviso(a))) : h("p", { clase: "vacio" }, "Todo al dia.")),
           puede("reparaciones") && h("section", { clase: "ficha" }, h("h2", null, "En el taller (" + activas.length + ")"), activas.length === 0 && h("p", { clase: "vacio" }, "No hay equipos en reparacion."),
             h("div", { clase: "lista" }, activas.slice(0, 6).map(tarjetaOrden)), activas.length > 6 && h("a", { href: "#/reparaciones" }, "Ver las " + activas.length))),
-        costos && graficaDias(calcularReporte({ tipo: "semana", }).serie, "Ingresos de los ultimos 7 dias"));
+        costos && graficaDias(calcularReporte({ tipo: "semana", }).serie, "Ingresos de los ultimos 7 dias"),
+        costos && h("div", { clase: "columnas" }, barras("Lo mas vendido del mes", mes.productos, (f) => f.unidades, (f) => plural(f.unidades, "unidad", "unidades"), "Sin ventas este mes.", 5), barras("Reparaciones del mes", mes.servicios, (f) => f.cantidad, (f) => f.cantidad + ", " + moneda(f.monto), "Sin reparaciones entregadas este mes.", 5)));
     };
     pintar();
     return pintar;
@@ -78,7 +88,7 @@ VISTAS.panel = {
 };
 
 // ----- Menu -----
-const ORDEN_MENU = ["panel", "caja", "inventario", "reparaciones", "clientes", "ventas", "pendientes", "turno", "compat", "compras", "notas", "reportes", "comisiones", "ajustes"];
+const ORDEN_MENU = ["panel", "caja", "inventario", "reparaciones", "garantias", "donantes", "clientes", "espera", "ventas", "cotizaciones", "pendientes", "turno", "compat", "compras", "notas", "reportes", "comisiones", "ajustes"];
 const ABAJO = ["panel", "inventario", "caja", "reparaciones"]; // los de la barra del telefono; el resto va en Mas
 const visibles = () => ORDEN_MENU.filter((id) => !VISTAS[id].permiso || puede(VISTAS[id].permiso));
 let vistaActual = { id: "", refrescar: () => {} };
@@ -193,7 +203,10 @@ async function iniciar() {
   document.addEventListener("visibilitychange", () => { if (document.hidden && vistaActual.refrescar.alSalir) vistaActual.refrescar.alSalir(); });
   window.addEventListener("storage", (ev) => { if (ev.key === "vm_sesion" && JSON.parse(ev.newValue || "null")?.uid !== sesion?.uid) location.reload(); }); // entraron o salieron en otra pestaña
   arrancarSesion();
-  if (sesion) { vigilarNube(); sincronizar().then(() => ofrecerSubida()); }
+  // los gastos fijos automaticos, despues de bajar lo ultimo de la nube; y otra vez cada hora por si la app queda abierta
+  const fijos = () => (hayAcceso() && !usuario ? null : registrarFijos().catch((e) => console.error(e)));
+  if (sesion) { vigilarNube(); sincronizar().then(async (bien) => { if (bien) await fijos(); ofrecerSubida(); }); } else fijos();
+  setInterval(async () => { if (!sesion || (await sincronizar())) fijos(); }, 3600000);
   if (navigator.storage?.persist) navigator.storage.persist().catch(() => {}); // pide que no borre los datos por falta de espacio
   await respaldoAutomatico();
   setInterval(() => respaldoAutomatico(), 10 * 60000);

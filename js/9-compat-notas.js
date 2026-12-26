@@ -7,23 +7,6 @@ const SECCIONES_COMPAT = {
 };
 // "Pieza" es el tipo unico que habia antes de separar las piezas por clase
 const seccionCompat = (tipo) => (tipo === "Pieza" || SECCIONES_COMPAT.piezas.tipos.includes(tipo) ? "piezas" : "accesorios");
-// "Samsung Galaxy A15" y "Samsung A15" son lo mismo, igual que "Motorola G24" y "Moto G24" o "Xiaomi Redmi 13C" y "Redmi 13C"
-const claveModelo = (t) => simple(t).replace(/[^a-z0-9+]+/g, " ").trim()
-  .replace(/\b(samsung )?galaxy /g, "samsung ").replace(/\bmotorola( moto)?\b/g, "moto").replace(/\bxiaomi (?=redmi|poco)/g, "");
-// "A15" basta para encontrar "Samsung A15" (pero no "Samsung A15 Pro")
-const esModelo = (modelo, clave) => {
-  const m = claveModelo(modelo);
-  return m === clave || (/[a-z]/.test(clave) && /\d/.test(clave) && m.endsWith(" " + clave));
-};
-// El articulo sirve para ese modelo? Usa el campo "Modelos compatibles"; si esta vacio, mira el nombre.
-// Cuida que "iPhone 11" no encuentre "iPhone 11 Pro Max".
-function sirvePara(a, modelo) {
-  const m = claveModelo(modelo);
-  if (!m) return false;
-  if (a.modelos) return separarComas(a.modelos).some((x) => esModelo(x, m));
-  const seguro = m.replace(/[+]/g, "\\+");
-  return new RegExp("(^| )" + seguro + "(?! (pro|max|plus|mini|ultra|lite|fe|note|se|air|prime|neo|edge|power|hd|turbo)( |$))( |$)").test(claveModelo(a.nombre + " " + a.variante));
-}
 function tipoArticulo(a) {
   if (!seVende(a)) return "";
   if (a.inventario === "piezas") {

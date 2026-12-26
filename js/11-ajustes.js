@@ -84,6 +84,7 @@ const esFecha = (x) => x === undefined || x === "" || (typeof x === "string" && 
 const esImagen = (x) => x === undefined || x === "" || (typeof x === "string" && x.startsWith("data:image/"));
 const esLista = (x, fn = () => true) => x === undefined || (Array.isArray(x) && x.every((y) => y !== null && y !== undefined && fn(y)));
 const obligatorio = (x, fn) => x !== undefined && fn(x);
+const esTrabajo = (t) => obligatorio(t.precio, esPositivo) && esTexto(t.servicio) && esTexto(t.falla) && esPositivo(t.garantiaDias);
 const REVISAR = {
   articulos: (a) => obligatorio(a.nombre, esTexto) && Number.isInteger(a.cantidad) && obligatorio(a.precio, esPositivo) && esPositivo(a.costo) && (a.minimo === undefined || (Number.isInteger(a.minimo) && a.minimo >= 0)) &&
     esImagen(a.imagen) && [a.categoria, a.sku, a.ubicacion, a.comentario, a.modelos, a.familia, a.variante, a.condicion, a.origen].every(esTexto) && esPositivo(a.garantiaDias) && esLista(a.imeis, (i) => typeof i.imei === "string") && (a.inventario === undefined || a.inventario in INVENTARIOS),
@@ -91,8 +92,9 @@ const REVISAR = {
     [v.fechaPagado, v.fechaAnulacion, v.comisionPagada].every(esFecha) && esLista(v.abonos, (p) => obligatorio(p.monto, esPositivo) && esFecha(p.fecha)) && esLista(v.devoluciones, (d) => obligatorio(d.monto, esPositivo) && obligatorio(d.reembolso, esPositivo)) &&
     Array.isArray(v.items) && esLista(v.items, (i) => obligatorio(i.nombre, esTexto) && Number.isInteger(i.cantidad) && i.cantidad > 0 && obligatorio(i.precio, esPositivo) && [i.costo, i.precioLista, i.rebaja, i.devueltas, i.alStock, i.cambios, i.garantiaDias, i.comisionPct].every(esPositivo) && esTexto(i.tecnico) && esFecha(i.comisionPagada) && esLista(i.imeis)),
   ordenes: (o) => obligatorio(o.fecha, esFecha) && Number.isInteger(o.folio) && obligatorio(o.precio, esNumero) && [o.cliente, o.telefono, o.marca, o.modelo, o.imei, o.falla, o.tecnico, o.servicio].every(esTexto) && [o.fechaEntrega, o.fechaListo, o.fechaPrometida, o.fechaPagado].every(esFecha) &&
-    esImagen(o.firma) && esImagen(o.firmaEntrega) && Array.isArray(o.pagos) && esLista(o.pagos, (p) => obligatorio(p.monto, esNumero) && esFecha(p.fecha)) && Array.isArray(o.piezas) && esLista(o.piezas, (p) => obligatorio(p.costo, esPositivo) && obligatorio(p.cantidad, esPositivo)) && Array.isArray(o.historial) && esLista(o.historial) && esLista(o.accesorios) && esLista(o.fotos),
-  clientes: (c) => obligatorio(c.nombre, esTexto) && [c.telefono, c.etiquetas, c.notas, c.correo, c.direccion].every(esTexto) && esLista(c.interacciones),
+    esImagen(o.firma) && esImagen(o.firmaEntrega) && Array.isArray(o.pagos) && esLista(o.pagos, (p) => obligatorio(p.monto, esNumero) && esFecha(p.fecha)) && Array.isArray(o.piezas) && esLista(o.piezas, (p) => obligatorio(p.costo, esPositivo) && obligatorio(p.cantidad, esPositivo)) && Array.isArray(o.historial) && esLista(o.historial) && esLista(o.accesorios) && esLista(o.fotos) &&
+    esLista(o.trabajos, esTrabajo) && esLista(o.externos, (x) => x.estado in ESTADOS_EXTERNO && obligatorio(x.costo, esPositivo) && obligatorio(x.salida, esFecha)) && (o.diagnostico === undefined || (Array.isArray(o.diagnostico?.pasos) && Array.isArray(o.diagnostico.piezas))) && esPositivo(o.deposito),
+  clientes: (c) => obligatorio(c.nombre, esTexto) && [c.telefono, c.etiquetas, c.notas, c.correo, c.direccion].every(esTexto) && esLista(c.interacciones) && esLista(c.puntosAjustes, (x) => obligatorio(x.puntos, esNumero)),
   dinero: (d) => obligatorio(d.monto, esNumero) && obligatorio(d.fecha, esFecha) && obligatorio(d.tipo, esTexto),
   turnos: (t) => obligatorio(t.apertura, esFecha) && obligatorio(t.fondo, esNumero),
   movimientos: (m) => obligatorio(m.nombre, esTexto) && obligatorio(m.cambio, esNumero) && obligatorio(m.fecha, esFecha),
@@ -100,6 +102,14 @@ const REVISAR = {
   compras: (c) => Number.isInteger(c.numero) && c.estado in ESTADOS_COMPRA && Array.isArray(c.items) && esLista(c.items, (i) => obligatorio(i.costo, esPositivo) && obligatorio(i.cantidad, esPositivo)),
   combos: (c) => obligatorio(c.nombre, esTexto) && obligatorio(c.precio, esPositivo) && Array.isArray(c.items) && c.items.length > 0 && esLista(c.items, (i) => obligatorio(i.cantidad, esPositivo) && i.cantidad > 0),
   compat: (c) => obligatorio(c.tipo, esTexto) && Array.isArray(c.modelos) && c.modelos.length > 0 && c.modelos.every((m) => typeof m === "string") && esLista(c.articulos, esTexto),
+  espera: (e) => obligatorio(e.cliente, esTexto) && obligatorio(e.que, esTexto) && e.estado in ESTADOS_ESPERA && [e.telefono, e.modelo, e.tipo, e.articuloId].every(esTexto) && obligatorio(e.fecha, esFecha),
+  suspendidas: (s) => Array.isArray(s.carrito?.lineas) && esLista(s.carrito.lineas, (l) => typeof l.id === "string" && obligatorio(l.cantidad, esPositivo)) && obligatorio(s.fecha, esFecha) && obligatorio(s.total, esNumero) && esTexto(s.nota),
+  cotizaciones: (c) => Number.isInteger(c.numero) && obligatorio(c.fecha, esFecha) && obligatorio(c.vence, esFecha) && obligatorio(c.cliente, esTexto) && ["pendiente", "aceptada", "rechazada"].includes(c.estado) &&
+    (c.tipo === "reparacion" ? Array.isArray(c.trabajos) && c.trabajos.length > 0 && esLista(c.trabajos, esTrabajo) : Array.isArray(c.lineas) && esLista(c.lineas, (l) => typeof l.id === "string" && obligatorio(l.nombre, esTexto) && obligatorio(l.cantidad, esPositivo) && obligatorio(l.precio, esPositivo))),
+  donantes: (d) => obligatorio(d.nombre, esTexto) && obligatorio(d.fecha, esFecha) && esPositivo(d.costo) && Array.isArray(d.partes) && esLista(d.partes, (p) => typeof p.id === "string" && obligatorio(p.nombre, esTexto) && p.estado in ESTADOS_PARTE),
+  fijos: (f) => obligatorio(f.nombre, esTexto) && obligatorio(f.monto, esPositivo) && CADA_FIJO.some((c) => c[0] === f.cada) && /^\d{4}-\d{2}-\d{2}$/.test(f.proximo) && Number.isInteger(f.dia) && esTexto(f.metodo),
+  precios: (p) => obligatorio(p.nombre, esTexto) && obligatorio(p.costo, esPositivo) && obligatorio(p.fecha, esFecha) && [p.proveedor, p.proveedorId, p.articuloId, p.nota].every(esTexto),
+  plantillas: (p) => obligatorio(p.falla, esTexto) && esTexto(p.marca) && Array.isArray(p.pasos) && Array.isArray(p.piezas) && [...p.pasos, ...p.piezas].every((x) => typeof x === "string"),
   notas: (n) => obligatorio(n.titulo, esTexto) && obligatorio(n.html, esTexto) && obligatorio(n.editada, esFecha),
   equipo: (e) => obligatorio(e.nombre, esTexto) && ["dueño", "vendedor", "tecnico"].includes(e.rol),
   fotos: (f) => obligatorio(f.data, esImagen),
@@ -130,6 +140,8 @@ function revisarRespaldo(datos) {
     config = unir(DEFECTOS, datos.config);
     if (!/^#[0-9a-f]{6}$/i.test(config.negocio.color)) config.negocio.color = DEFECTOS.negocio.color;
     if (!esImagen(config.negocio.logo)) config.negocio.logo = "";
+    config.bancos = config.bancos.filter((b) => typeof b === "string" && b);
+    if (!config.calidad.every((c) => typeof c?.servicio === "string" && Array.isArray(c.pruebas) && c.pruebas.every((p) => typeof p === "string"))) config.calidad = structuredClone(DEFECTOS.calidad);
   }
   const cuenta = (t, uno, varios) => plural((tablas[t] || []).length, uno, varios);
   return { tablas, config, viejo, texto: [cuenta("articulos", "articulo", "articulos"), cuenta("ventas", "venta", "ventas"), !viejo && cuenta("ordenes", "reparacion", "reparaciones"), !viejo && cuenta("clientes", "cliente", "clientes")].filter(Boolean).join(", ") };
@@ -219,14 +231,26 @@ async function revolver(texto, sal) {
 }
 const ROLES = [["dueño", "Dueño: ve y cambia todo"], ["vendedor", "Vendedor"], ["tecnico", "Tecnico"]];
 
+// Se borra de la lista, pero lo que hizo se conserva con su nombre. En la nube pierde su cuenta y su acceso.
+async function eliminarPersona(p, f) {
+  if (usuario?.id === p.id) return avisar("No puedes eliminarte a ti mismo.");
+  if (!sesion && p.rol === "dueño" && p.pin && p.activo !== false && db.equipo.length > 1 && !db.equipo.some((e) => e.id !== p.id && e.rol === "dueño" && e.pin && e.activo !== false)) return avisar("Es el unico dueño con PIN. Ponle PIN a otro dueño primero.");
+  const suyas = db.ordenes.filter((o) => enTaller(o) && o.tecnico === p.nombre).length;
+  if (!(await confirmar("Eliminar a " + p.nombre + " del equipo?\nSus ventas, reparaciones y comisiones anteriores se conservan con su nombre." + (sesion ? "\nPierde su cuenta, y la copia de su equipo se borra cuando se conecte." : "") + (suyas ? "\nTiene " + plural(suyas, "equipo asignado", "equipos asignados") + " en el taller: pasaselos a otro tecnico." : ""), "Eliminar", true))) return;
+  await guardar({}, { equipo: [p.id] });
+  f.cerrar();
+  mostrarAviso(p.nombre + " ya no esta en el equipo");
+  dibujarMenu(); navegar();
+}
 function editarPersona(p) {
-  formulario({
+  const f = formulario({
     titulo: p ? "Editar a " + p.nombre : "Agregar al equipo",
     campos: [
       !p && campo("Nombre", entrada("nombre", "", { required: true, maxlength: 40 })), campo("Rol", lista("rol", ROLES, p?.rol || "vendedor")),
       campo(p?.pin ? "PIN nuevo (vacio: no cambia)" : "PIN para entrar (opcional)", entrada("pin", "", { type: "password", inputmode: "numeric", pattern: "[0-9]{4,8}", title: "De 4 a 8 numeros", maxlength: 8, autocomplete: "new-password" }), "De 4 a 8 numeros. La app empieza a pedir PIN cuando el dueño tiene uno."),
       p?.pin && marca("quitarPin", "Quitar el PIN"), p && marca("activo", "Trabaja aqui actualmente", p.activo !== false),
     ],
+    extra: p && usuario?.id !== p.id && boton("Eliminar del equipo", "secundario peligro", () => eliminarPersona(p, f)),
     async alGuardar(d) {
       if (!p && db.equipo.some((e) => simple(e.nombre) === simple(d.nombre))) { await avisar("Ya hay alguien con ese nombre."); return false; }
       const nueva = { ...(p ? buscar("equipo", p.id) : { id: nuevoId(), nombre: d.nombre }), rol: d.rol, activo: p ? d.activo : true };
@@ -328,6 +352,27 @@ function bloqueNube(bloque, cuentas, pintar) {
     }))]);
 }
 
+// Pagina publica con lo que hay en la tienda. Solo existe con la nube, y viene apagada.
+function bloqueCatalogo(bloque) {
+  const nombre = "Catalogo para clientes";
+  if (!sesion) return bloque(nombre, "Una pagina donde tus clientes ven que hay para su telefono y te mandan el pedido por WhatsApp. Necesita la nube: conecta tu cuenta primero.", []);
+  const enlace = new URL("catalogo.html", location.href.split("#")[0]).href;
+  const qr = codigoQR(enlace);
+  if (qr) qr.classList.add("qr-grande");
+  return bloque(nombre, "Una pagina donde tus clientes ven que hay para su telefono y te mandan el pedido por WhatsApp. No necesitan cuenta. Al activarla, cualquiera con el enlace ve el nombre, la foto, los modelos y el precio de lo que tengas en Tienda. Nunca se ven costos, cantidades, IMEI, piezas ni clientes.", [
+    marca("activo", "Catalogo abierto al publico", cfg.catalogo.activo), marca("precios", "Mostrar los precios", cfg.catalogo.precios), campo("Mensaje arriba", entrada("mensaje", cfg.catalogo.mensaje, { maxlength: 160, placeholder: "Entregas en toda la ciudad" })),
+    !cfg.negocio.telefono && h("p", { clase: "nota-aviso" }, icono("alerta"), "Falta el telefono de la tienda en Negocio y recibos: ahi llegan los pedidos."),
+    cfg.catalogo.activo && h("div", { clase: "campo" }, h("span", null, "Enlace para compartir"), h("a", { href: enlace, target: "_blank", rel: "noopener" }, enlace), h("div", { clase: "acciones" },
+      boton("Copiar enlace", "secundario", async () => { try { await navigator.clipboard.writeText(enlace); mostrarAviso("Copiado"); } catch { mostrarAviso("No se pudo copiar. Escribelo a mano."); } }),
+      qr && boton("Imprimir QR", "secundario", () => imprimir(h("div", { clase: "hoja cartel-qr" }, h("h2", null, cfg.negocio.nombre), h("p", null, "Mira lo que tenemos para tu telefono"), qr.cloneNode(true), h("p", null, enlace)), "auto", "12mm"), "imprimir")), qr),
+    h("p", { clase: "nota" }, "Para esconder un articulo: Inventario, Editar, No mostrar en el catalogo.")],
+  async (d) => {
+    if (d.activo && !cfg.negocio.telefono) { await avisar("Primero escribe el telefono de la tienda en Negocio y recibos. Ahi llegan los pedidos."); return null; }
+    setTimeout(navegar);
+    return { catalogo: { activo: d.activo, precios: d.precios, mensaje: d.mensaje } };
+  });
+}
+
 const ajustesAbiertos = new Set(); // recuerda que secciones estaban abiertas
 VISTAS.ajustes = {
   titulo: "Ajustes", ico: "ajustes", permiso: "ajustes",
@@ -359,6 +404,18 @@ VISTAS.ajustes = {
       archivo.addEventListener("change", () => { const f = archivo.files[0]; archivo.value = ""; if (f) importarRespaldo(f); });
       const cuentas = sesion && navigator.onLine ? await funcionNube("cuentas", {}).catch(() => null) : null;
       const entero = (x, min = 0) => Math.max(min, Math.round(numero(x)));
+      // Vista previa del recibo: cambia mientras escribes, antes de guardar
+      const deRecibo = (d) => ({ negocio: { nombre: d.nombre, lema: d.lema, telefono: d.telefono, rnc: d.rnc, direccion: d.direccion, color: d.color, logo },
+        recibo: { papel: d.papel, mensaje: d.mensaje, garantiaVenta: d.garantiaVenta, garantiaReparacion: d.garantiaReparacion, cubre: d.cubre, mostrarLogo: d.mostrarLogo, mostrarVendedor: d.mostrarVendedor } });
+      const muestra = h("div", { clase: "muestra-recibo" });
+      let caraMuestra = "venta";
+      const verMuestra = () => {
+        const a = deRecibo(datosDe(muestra.closest("form"))), venta = caraMuestra === "venta";
+        const hasta = formatoDia(sumarDias(ahoraISO(), 30));
+        rellenar(muestra, hojaRecibo(venta ? { titulo: "Factura No. 000123", fecha: ahoraISO(), datos: [["Cliente", "Maria Perez"], a.recibo.mostrarVendedor && ["Vendedor", "Ana"], ["Pago", nombreMetodo("efectivo")]],
+          filas: [["1", "Cover iPhone 13, garantia hasta " + hasta, moneda(500), moneda(500)], ["2", "Protector de cristal", moneda(250), moneda(500)]], cuentas: [], total: "Total: " + moneda(1000), notas: [a.recibo.garantiaVenta] }
+          : { titulo: "Entrega R-00045", fecha: ahoraISO(), datos: [["Cliente", "Maria Perez"], ["Equipo", "Samsung A54, negro"], ["Falla", "Pantalla rota"], ["Servicio", "Cambio de pantalla"], ["Garantia", "hasta " + hasta]], cuentas: ["Precio: " + moneda(4500), "Pagado: " + moneda(4500)], total: "Saldo: " + moneda(0), notas: [a.recibo.cubre, a.recibo.garantiaReparacion] }, a));
+      };
 
       rellenar(cont,
         bloque("Respaldos y seguridad de los datos", null, [
@@ -383,13 +440,13 @@ VISTAS.ajustes = {
         (d) => ({ respaldo: { cada: d.cada, internas: Math.min(30, entero(d.internas, 1)), fotos: d.fotos } })),
 
         bloque("Negocio y recibos", "Aparece en facturas, recibos y ordenes.", [
-          h("div", { clase: "con-boton" }, verLogo, h("div", null, botonesFoto(async (f) => { logo = await reducirImagen(f, 400, 0.85); verLogo.src = logo; }), boton("Usar el logo original", "enlace", () => { logo = ""; verLogo.src = LOGO; }))),
+          h("div", { clase: "con-boton" }, verLogo, h("div", null, botonesFoto(async (f) => { logo = await reducirImagen(f, 400, 0.85); verLogo.src = logo; verMuestra(); }), boton("Usar el logo original", "enlace", () => { logo = ""; verLogo.src = LOGO; verMuestra(); }))),
           dos(campo("Nombre", entrada("nombre", n.nombre, { required: true })), campo("Lema", entrada("lema", n.lema))), dos(campo("Telefono", entrada("telefono", n.telefono, { type: "tel" })), campo("RNC", entrada("rnc", n.rnc))),
           campo("Direccion", entrada("direccion", n.direccion, { maxlength: 200 })), dos(campo("Color de los recibos", h("input", { type: "color", name: "color", value: n.color })), campo("Papel", lista("papel", [["carta", "Carta o PDF"], ["80", "Ticket de 80 mm"], ["58", "Ticket de 58 mm"]], rc.papel))),
-          campo("Mensaje final", entrada("mensaje", rc.mensaje, { maxlength: 200 })), campo("Condiciones de garantia en ventas", area("garantiaVenta", rc.garantiaVenta)), campo("Condiciones de garantia en reparaciones", area("garantiaReparacion", rc.garantiaReparacion)),
-          marca("mostrarLogo", "Mostrar el logo", rc.mostrarLogo), marca("mostrarVendedor", "Mostrar el vendedor", rc.mostrarVendedor)],
-        (d) => ({ negocio: { nombre: d.nombre, lema: d.lema, telefono: d.telefono, rnc: d.rnc, direccion: d.direccion, color: d.color, logo },
-          recibo: { papel: d.papel, mensaje: d.mensaje, garantiaVenta: d.garantiaVenta, garantiaReparacion: d.garantiaReparacion, mostrarLogo: d.mostrarLogo, mostrarVendedor: d.mostrarVendedor } })),
+          campo("Mensaje final", entrada("mensaje", rc.mensaje, { maxlength: 200 })), campo("Condiciones de garantia en ventas", area("garantiaVenta", rc.garantiaVenta)), campo("Que cubre la garantia de una reparacion", area("cubre", rc.cubre)), campo("Otras condiciones en reparaciones", area("garantiaReparacion", rc.garantiaReparacion)),
+          marca("mostrarLogo", "Mostrar el logo", rc.mostrarLogo), marca("mostrarVendedor", "Mostrar el vendedor", rc.mostrarVendedor),
+          h("h3", null, "Asi se ve"), pestanas([["venta", "Factura"], ["reparacion", "Reparacion"]], caraMuestra, (v) => { caraMuestra = v; verMuestra(); }), muestra],
+        deRecibo),
 
         bloqueNube(bloque, cuentas, pintar),
 
@@ -405,14 +462,36 @@ VISTAS.ajustes = {
           dos(campo("Vendedor, por ventas de Tienda (%)", entradaEntero("telefonos", cfg.comision.telefonos, { max: 100, step: "0.01" })), campo("Tecnico, por instalar o reparar (%)", entradaEntero("instalacion", cfg.comision.instalacion, { max: 100, step: "0.01" })))],
         (d) => { const p = (x) => Math.min(100, Math.max(0, numero(x))); return { comision: { telefonos: p(d.telefonos), instalacion: p(d.instalacion) } }; }),
 
-        bloque("Listas: categorias, gastos y servicios", "Una por linea. Quitar una categoria no borra sus articulos.", [
+        bloque("Garantias y taller", "La garantia por defecto se usa cuando el articulo no tiene la suya. En cada venta y en cada reparacion se puede cambiar.", [
+          dos(campo("Garantia de accesorios (dias)", entradaEntero("accesorios", cfg.garantias.accesorios)), campo("Garantia de reparaciones (dias)", entradaEntero("reparacion", cfg.garantias.reparacion))),
+          campo("Deposito que se sugiere (% del precio)", entradaEntero("deposito", cfg.deposito, { max: 100 })), marca("calidadObligatoria", "No dejar entregar sin el control de calidad", cfg.calidadObligatoria),
+          campo("Pruebas de calidad por servicio", area("calidad", cfg.calidad.map((c) => c.servicio + ": " + c.pruebas.join(", ")).join("\n"), { rows: 8, maxlength: 6000 }), "Una linea por servicio. Los que no esten usan la linea Otros.")],
+        async (d) => {
+          const calidad = d.calidad.split("\n").filter((x) => x.trim()).map((x) => { const n = x.indexOf(":"); return { servicio: x.slice(0, n).trim(), pruebas: separarComas(x.slice(n + 1)) }; });
+          if (calidad.some((c) => !c.servicio || !c.pruebas.length)) { await avisar("Escribe cada linea asi: Cambio de bateria: Enciende, Carga"); return null; }
+          return { garantias: { accesorios: entero(d.accesorios), reparacion: entero(d.reparacion) }, deposito: Math.min(100, entero(d.deposito)), calidadObligatoria: d.calidadObligatoria, calidad };
+        }),
+
+        bloque("Puntos y clientes que recomiendan", "Es opcional. El cliente necesita su ficha en Clientes, y en la caja se escribe su nombre.", [
+          marca("activo", "Dar puntos por cada compra o reparacion", cfg.puntos.activo), dos(campo("Un punto por cada (pesos)", entradaEntero("porCada", cfg.puntos.porCada, { min: 1 })), campo("Cada punto vale (pesos)", entradaDinero("valor", cfg.puntos.valor, { min: 0.01 }))),
+          h("p", { clase: "nota" }, "Ejemplo: con 100 y 1, quien compra $1,000 gana 10 puntos, que luego valen $10 de rebaja."),
+          marca("referidos", "Premiar a quien recomienda la tienda", cfg.referidos.activo), campo("Puntos por cada cliente recomendado que compre", entradaEntero("premio", cfg.referidos.puntos))],
+        async (d) => {
+          if (d.referidos && !d.activo) { await avisar("El premio por recomendar se da en puntos: activa tambien los puntos."); return null; }
+          return { puntos: { activo: d.activo, porCada: entero(d.porCada, 1), valor: Math.max(0.01, r2(numero(d.valor))) }, referidos: { activo: d.referidos, puntos: entero(d.premio) } };
+        }),
+
+        bloqueCatalogo(bloque),
+
+        bloque("Listas: categorias, gastos, bancos y servicios", "Una por linea. Quitar una categoria no borra sus articulos.", [
           dos(campo("Categorias de Tienda", area("tel", cfg.categorias.telefonos.join("\n"), { rows: 8 })), campo("Categorias de Piezas", area("pie", cfg.categorias.piezas.join("\n"), { rows: 8 }))),
           campo("Categorias de Consumibles", area("con", cfg.categorias.consumibles.join("\n"), { rows: 6 })),
-          dos(campo("Tipos de gasto", area("gas", cfg.categoriasGasto.join("\n"), { rows: 7 })), campo("Servicios de reparacion", area("ser", cfg.servicios.join("\n"), { rows: 7 })))],
+          dos(campo("Tipos de gasto", area("gas", cfg.categoriasGasto.join("\n"), { rows: 7 })), campo("Servicios de reparacion", area("ser", cfg.servicios.join("\n"), { rows: 7 }))),
+          campo("Bancos para transferencias", area("ban", cfg.bancos.join("\n"), { rows: 4 }), "Cada uno sale como forma de pago. Puede quedar vacio.")],
         async (d) => {
           const l = [d.tel, d.pie, d.gas, d.ser, d.con].map(separarComas);
           if (l.some((x) => x.length === 0)) { await avisar("Cada lista necesita al menos una opcion."); return null; }
-          return { categorias: { telefonos: l[0], piezas: l[1], consumibles: l[4] }, categoriasGasto: l[2], servicios: l[3] };
+          return { categorias: { telefonos: l[0], piezas: l[1], consumibles: l[4] }, categoriasGasto: l[2], servicios: l[3], bancos: separarComas(d.ban) };
         }),
 
         bloque("Caja, plazos y clientes", null, [
@@ -427,9 +506,11 @@ VISTAS.ajustes = {
         (d) => ({ prefijo: d.prefijo.replace(/\D/g, ""), plantillas: { listo: d.listo, recordatorio: d.recordatorio, estado: d.estado, cobro: d.cobro } })),
 
         bloque("Etiquetas", "Mide una etiqueta de tu rollo y escribe aqui su tamaño.", [
-          dos(campo("Ancho (mm)", entradaEntero("ancho", cfg.etiqueta.ancho, { min: 20, max: 210 })), campo("Alto (mm)", entradaEntero("alto", cfg.etiqueta.alto, { min: 15, max: 150 }))), marca("nombre", "Mostrar el nombre", cfg.etiqueta.nombre), marca("precio", "Mostrar el precio", cfg.etiqueta.precio)],
-        (d) => ({ etiqueta: { ancho: entero(d.ancho, 20), alto: entero(d.alto, 15), nombre: d.nombre, precio: d.precio } })),
+          dos(campo("Ancho (mm)", entradaEntero("ancho", cfg.etiqueta.ancho, { min: 20, max: 210 })), campo("Alto (mm)", entradaEntero("alto", cfg.etiqueta.alto, { min: 15, max: 150 }))), campo("Codigo", lista("codigo", [["barras", "Codigo de barras"], ["qr", "Codigo QR"]], cfg.etiqueta.codigo)), marca("nombre", "Mostrar el nombre", cfg.etiqueta.nombre), marca("precio", "Mostrar el precio", cfg.etiqueta.precio)],
+        (d) => ({ etiqueta: { ancho: entero(d.ancho, 20), alto: entero(d.alto, 15), codigo: d.codigo, nombre: d.nombre, precio: d.precio } })),
       );
+      muestra.closest("form").addEventListener("input", verMuestra);
+      verMuestra();
     };
     pintar();
     return () => {}; // no se redibuja sola, para no borrar lo que se esta escribiendo

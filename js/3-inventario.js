@@ -79,7 +79,7 @@ function cambiarCantidad(a) {
 function zonaGasto() {
   const casilla = marca("gasto", "Anotar esta compra como gasto", false);
   const monto = entradaDinero("gastoMonto", "");
-  const pago = dos(campo("Cuanto pagaste en total", monto), campo("Se pago con", lista("gastoMetodo", METODOS)));
+  const pago = dos(campo("Cuanto pagaste en total", monto), campo("Se pago con", lista("gastoMetodo", metodos())));
   const nodo = h("div", { clase: "campo" }, casilla, pago);
   let escrito = false;
   const revisar = () => { pago.hidden = !casilla.querySelector("input").checked; };
@@ -92,7 +92,7 @@ function zonaGasto() {
     // Devuelve lo que hay que anotar, o null si falta el monto
     leer(d, unidades, nombre) {
       if (nodo.hidden || !d.gasto || unidades <= 0) return [];
-      return numero(d.gastoMonto) > 0 ? [anotarDinero("gasto", -numero(d.gastoMonto), d.gastoMetodo, "Compra de " + unidades + " x " + nombre, { categoria: "Consumibles" })] : null;
+      return numero(d.gastoMonto) > 0 ? [anotarDinero("gasto", -numero(d.gastoMonto), d.gastoMetodo, "Compra de " + unidades + " x " + nombre, { categoria: "Consumibles", area: "reparaciones" })] : null;
     },
   };
 }
@@ -135,9 +135,7 @@ function tarjetaArticulo(a) {
     h("div", { clase: "tarjeta-pie" },
       puede("editar") && boton("Editar", "secundario", () => editarArticulo(a)),
       !seVende(a) && puedeUsar() && h("button", { type: "button", clase: "suave", disabled: a.cantidad <= 0, onclick: () => usarConsumible(a) }, a.cantidad <= 0 ? "Agotado" : "Usar 1"),
-      seVende(a) && puede("caja") && h("button", {
-        type: "button", clase: "suave", disabled: a.cantidad === 0, onclick: () => agregarAlCarrito(a),
-      }, a.cantidad === 0 ? "Agotado" : "Agregar a caja"))
+      seVende(a) && (a.cantidad <= 0 ? boton("Ver alternativas", "suave", () => verAgotado(a)) : puede("caja") && boton("Agregar a caja", "suave", () => agregarAlCarrito(a))))
   );
 }
 
@@ -166,7 +164,7 @@ VISTAS.inventario = {
         vende && puede("editar") && boton("Variantes", "secundario", crearVariantes),
         vende && puede("editar") && boton("Combos", "secundario", verCombos),
         vende && boton("Etiquetas", "secundario", verEtiquetas),
-        puede("editar") && boton("Conteo fisico", "secundario", conteoFisico),
+        puede("editar") && boton("Conteo por partes", "secundario", conteoFisico),
         boton("Movimientos", "secundario", () => verMovimientos()),
         puede("costos") && boton("Excel", "secundario", exportarInventario));
       const todos = db.articulos.filter((a) => a.inventario === invActivo);
@@ -277,10 +275,11 @@ function editarArticulo(original, inicial = {}) {
       vende && h("details", { clase: "mas-datos", open: a.porImei || (!pieza && !!a.modelos) || a.condicion !== "nuevo" }, h("summary", null, pieza ? "Mas datos: variante, condicion, IMEI y garantia" : "Mas datos: compatibilidad, variante, IMEI y garantia"),
         !pieza && modelos.nodo,
         dos(campo("Variante", entrada("variante", a.variante, { maxlength: 60, placeholder: "Negro, 128 GB" })),
-          campo("Garantia al vender (dias)", entradaEntero("garantiaDias", a.garantiaDias))),
+          campo("Garantia al vender (dias)", entradaEntero("garantiaDias", a.garantiaDias), a.garantiaDias ? "" : "En 0 usa la general de Ajustes (" + garantiaDe(a, pieza) + ").")),
         dos(campo("Condicion", lista("condicion", CONDICIONES, a.condicion)),
           campo("Viene de (equipo de origen)", entrada("origen", a.origen, { maxlength: 100, placeholder: "iPhone 8 con placa dañada" }))),
-        porImei, zonaImeis),
+        !pieza && marca("oculto", "No mostrar en el catalogo para clientes", a.oculto), porImei, zonaImeis),
+      a.lote?.hasta && h("p", { clase: "nota" }, "Garantia del proveedor " + a.lote.proveedor + ": del " + formatoDia(a.lote.desde) + " al " + formatoDia(a.lote.hasta) + "."),
     ],
     extra: original && [
       vende && boton("Copiar como variante", "secundario", () => { f.cerrar(); editarArticulo(null, { ...a, id: undefined, sku: "", cantidad: 0, imeis: [], variante: "", familia: a.familia || a.nombre }); }),
@@ -307,7 +306,7 @@ function editarArticulo(original, inicial = {}) {
         cantidad: actual && escrita === a.cantidad ? actual.cantidad : Math.max(0, escrita), minimo: Math.max(0, Math.round(numero(d.minimo))),
         costo: d.costo === undefined ? a.costo : r2(numero(d.costo)), precio: r2(numero(d.precio)),
         modelos: separarComas(d.modelos).join(", "), variante: d.variante ?? a.variante, garantiaDias: Math.round(numero(d.garantiaDias)),
-        condicion: d.condicion ?? a.condicion, origen: d.origen ?? a.origen, porImei: !!d.porImei, imeis: listaImeis.map((imei) => ({ imei })),
+        condicion: d.condicion ?? a.condicion, origen: d.origen ?? a.origen, porImei: !!d.porImei, imeis: listaImeis.map((imei) => ({ imei })), ...(d.oculto !== undefined && { oculto: d.oculto }),
       });
       if (vende && nuevo.precio < nuevo.costo && puede("costos") && !(await confirmar(
         "El " + nombrePrecio(a.inventario).toLowerCase() + " (" + moneda(nuevo.precio) + ") es menor que el de compra (" + moneda(nuevo.costo) + "). Venderias con perdida.", "Guardar igual"))) return false;
@@ -358,6 +357,34 @@ function elegirArticulo({ titulo, filtro = () => true, inventario, detalle }) {
     pintar();
     texto.focus();
   });
+}
+
+// Lista de articulos dentro de otro formulario (entrega, cambio de producto): se eligen, se cuentan y dan un total
+function zonaArticulos({ titulo, texto, inventario, filtro = () => true, alCambiar = () => {} }) {
+  const lineas = [];
+  const caja = h("div", { clase: "lista" });
+  const total = () => sumar(lineas, (l) => l.precio * l.cantidad);
+  const pintar = () => {
+    caja.replaceChildren(...lineas.map((l, n) => h("div", { clase: "renglon" }, h("span", null, l.nombre, h("small", null, moneda(l.precio) + " c/u" + (l.imeis ? ", IMEI " + l.imeis[0] : ""))),
+      !l.imeis && h("input", { type: "number", min: 1, max: buscar("articulos", l.id).cantidad, step: 1, value: l.cantidad, "aria-label": "Cantidad de " + l.nombre,
+        onchange: (ev) => { l.cantidad = Math.min(buscar("articulos", l.id).cantidad, Math.max(1, Math.round(numero(ev.target.value)))); pintar(); } }),
+      boton("Quitar", "secundario", () => { lineas.splice(n, 1); pintar(); }))));
+    alCambiar(total());
+  };
+  const poner = async () => {
+    const a = await elegirArticulo({ titulo, inventario, filtro: (x) => x.cantidad > 0 && filtro(x) && !lineas.some((l) => l.id === x.id), detalle: (x) => moneda(x.precio) + ", quedan " + x.cantidad });
+    if (!a) return;
+    let imeis;
+    if (a.porImei) {
+      const cual = a.imeis.length === 1 ? a.imeis[0].imei : await preguntar("Cual telefono?", h("p", { clase: "nota" }, nombreCompleto(a)), a.imeis.map((i) => [i.imei, "secundario", i.imei]));
+      if (!cual) return;
+      imeis = [cual];
+    }
+    lineas.push({ id: a.id, nombre: nombreCompleto(a), cantidad: 1, precio: a.precio, ...(imeis && { imeis }) });
+    pintar();
+    caja.dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  return { nodo: h("div", { clase: "campo" }, caja, boton(texto, "secundario", poner)), lineas, total };
 }
 
 // ----- Variantes: crea de una vez todas las combinaciones (color x capacidad) -----
@@ -450,6 +477,7 @@ function verEtiquetas() {
   const caja = h("div", { clase: "lista" });
   const texto = h("input", { type: "search", value: filtrosInv.texto, placeholder: "Buscar articulo", "aria-label": "Buscar articulo" });
   const total = h("p", { clase: "nota" });
+  const tipo = lista("codigo", [["barras", "Codigo de barras"], ["qr", "Codigo QR"]], cfg.etiqueta.codigo);
   const contar = () => { total.textContent = plural([...cantidades.values()].reduce((s, n) => s + n, 0), "etiqueta seleccionada", "etiquetas seleccionadas"); };
   const pintar = () => {
     listaPorPartes(caja, db.articulos.filter((a) => a.inventario === invActivo && coincide(texto.value, textoArticulo(a))).sort(porNombre), (a) => h("div", { clase: "renglon" },
@@ -462,7 +490,11 @@ function verEtiquetas() {
   ventana({
     titulo: "Imprimir etiquetas",
     cuerpo: [h("p", { clase: "nota" }, "Escribe cuantas etiquetas quieres de cada articulo. A los que no tienen codigo se les crea uno. El tamaño se cambia en Ajustes."),
-      texto, caja, total,
+      campo("Tipo de codigo", tipo, "El QR cabe en etiquetas muy pequeñas. Para leerlo hace falta un lector que acepte QR."), texto,
+      boton("Una por cada unidad en stock", "secundario", () => {
+        for (const a of db.articulos) if (a.inventario === invActivo && a.cantidad > 0 && coincide(texto.value, textoArticulo(a))) cantidades.set(a.id, Math.min(200, a.cantidad));
+        pintar();
+      }), caja, total,
       boton("Imprimir etiquetas", "", async () => {
         const elegidos = [...cantidades].filter(([id, n]) => n > 0 && buscar("articulos", id));
         if (elegidos.length === 0) return avisar("Escribe cuantas etiquetas quieres.");
@@ -473,13 +505,14 @@ function verEtiquetas() {
         const e = cfg.etiqueta;
         const hoja = h("div", { clase: "etiquetas", estilo: "--ancho:" + e.ancho + "mm;--alto:" + e.alto + "mm" });
         const malos = [];
+        const qr = tipo.value === "qr", dibujo = qr ? codigoQR : codigoBarras;
         for (const [id, veces] of elegidos) {
           const a = buscar("articulos", id);
-          if (!codigoBarras(a.sku)) { malos.push(a.nombre); continue; }
-          for (let i = 0; i < veces; i++) hoja.append(h("div", { clase: "etiqueta" },
-            e.nombre && h("span", null, nombreCompleto(a)), codigoBarras(a.sku), h("small", null, a.sku), e.precio && h("strong", null, moneda(a.precio))));
+          if (!dibujo(a.sku)) { malos.push(a.nombre); continue; }
+          for (let i = 0; i < veces; i++) hoja.append(h("div", { clase: "etiqueta" + (qr ? " con-qr" : "") },
+            e.nombre && h("span", null, nombreCompleto(a)), dibujo(a.sku), h("small", null, a.sku), e.precio && seVende(a) && h("strong", null, moneda(a.precio))));
         }
-        if (malos.length) await avisar("Estos codigos tienen letras que el codigo de barras no admite (ñ o acentos): " + malos.join(", "));
+        if (malos.length) await avisar("Estos codigos son muy largos o tienen letras que el codigo no admite (ñ o acentos): " + malos.join(", "));
         if (hoja.children.length) imprimir(hoja, e.ancho + "mm " + e.alto + "mm", "0");
       }, "imprimir")],
   });
@@ -487,39 +520,56 @@ function verEtiquetas() {
 }
 
 // ----- Conteo fisico: comparar lo que hay en la tienda con lo que dice la app -----
+// Se hace por partes ("hoy solo baterias") sin parar las ventas: guarda la diferencia del momento en que contaste.
+const DIAS_CONTEO = 30;
+const contadoHace = (a) => (a.contado ? diasDesde(a.contado) : null);
 function conteoFisico() {
-  const contados = new Map();
+  const contados = new Map(); // id -> { n: lo contado, dif: contra lo que decia la app en ese momento }
   const caja = h("div", { clase: "lista" });
-  const texto = h("input", { type: "search", placeholder: "Buscar articulo", "aria-label": "Buscar articulo" });
-  const pintar = () => listaPorPartes(caja, db.articulos.filter((a) => a.inventario === invActivo && !a.porImei && coincide(texto.value, textoArticulo(a))).sort(ORDENES.ubicacion),
+  const texto = h("input", { type: "search", placeholder: "Buscar: iPhone, vitrina 2...", "aria-label": "Buscar articulo" });
+  const delInventario = db.articulos.filter((a) => a.inventario === invActivo && !a.porImei);
+  const alDia = (a) => contadoHace(a) !== null && contadoHace(a) < DIAS_CONTEO;
+  const cats = [...new Set(delInventario.map((a) => a.categoria))].map((c) => { const suyos = delInventario.filter((a) => a.categoria === c); return { c, n: suyos.length, faltan: suyos.filter((a) => !alDia(a)).length }; }).sort((x, y) => y.faltan - x.faltan);
+  const categoria = lista("categoria", [["", "Todas las categorias"], ...cats.map((x) => [x.c, x.c + " (" + (x.faltan ? "faltan " + x.faltan + " de " + x.n : "al dia") + ")"])], filtrosInv.categoria === "todas" ? "" : filtrosInv.categoria, { "aria-label": "Que vas a contar hoy" });
+  const faltantes = marca("faltantes", "Solo lo que no se ha contado en " + DIAS_CONTEO + " dias", true);
+  const pintar = () => listaPorPartes(caja, db.articulos.filter((a) => a.inventario === invActivo && !a.porImei && (!categoria.value || a.categoria === categoria.value) &&
+    (!faltantes.querySelector("input").checked || !alDia(a) || contados.has(a.id)) && coincide(texto.value, textoArticulo(a))).sort(ORDENES.ubicacion),
     (a) => {
       const dif = h("small");
       const mostrar = () => {
-        const n = contados.get(a.id);
-        dif.textContent = "La app dice " + a.cantidad + (n === undefined ? "" : n === a.cantidad ? ". Correcto" : ". Diferencia " + (n > a.cantidad ? "+" : "") + (n - a.cantidad));
-        dif.className = n !== undefined && n !== a.cantidad ? "malo" : "";
+        const c = contados.get(a.id);
+        const actual = buscar("articulos", a.id)?.cantidad ?? 0;
+        dif.textContent = "La app dice " + actual + (!c ? (a.contado ? ". Contado el " + formatoDia(a.contado) : "") : c.dif === 0 ? ". Correcto" : ". Diferencia " + (c.dif > 0 ? "+" : "") + c.dif);
+        dif.className = c && c.dif !== 0 ? "malo" : "";
       };
       mostrar();
       return h("div", { clase: "renglon" }, h("span", null, nombreCompleto(a), a.ubicacion && h("small", null, a.ubicacion), dif),
-        h("input", { type: "number", min: 0, step: 1, inputmode: "numeric", value: contados.get(a.id) ?? "", placeholder: "Contado", "aria-label": "Contado de " + a.nombre,
+        h("input", { type: "number", min: 0, step: 1, inputmode: "numeric", value: contados.get(a.id)?.n ?? "", placeholder: "Contado", "aria-label": "Contado de " + a.nombre,
           onchange: (ev) => {
-            if (ev.target.value === "") contados.delete(a.id); else contados.set(a.id, Math.max(0, Math.round(numero(ev.target.value))));
+            const n = Math.max(0, Math.round(numero(ev.target.value)));
+            if (ev.target.value === "") contados.delete(a.id); else contados.set(a.id, { n, dif: n - (buscar("articulos", a.id)?.cantidad ?? n) });
             mostrar();
           } }));
-    }, "Ningun articulo coincide.", 30);
+    }, "Nada por contar aqui. Quita la marca de abajo para ver tambien lo ya contado.", 30);
   texto.addEventListener("input", esperar(pintar));
+  categoria.addEventListener("change", pintar);
+  faltantes.addEventListener("change", pintar);
   const v = ventana({
-    titulo: "Conteo fisico: " + INVENTARIOS[invActivo], ancho: "media", protegida: true,
-    cuerpo: [h("p", { clase: "nota" }, "Cuenta lo que hay en cada lugar y escribelo. Lo que dejes vacio no cambia. Los telefonos por IMEI se corrigen al editarlos."), texto, caja,
-      boton("Aplicar conteo", "", async () => {
-        const cambios = [...contados].map(([id, n]) => ({ id, cantidad: n - (buscar("articulos", id)?.cantidad ?? n) })).filter((c) => c.cantidad !== 0);
-        if (cambios.length === 0) return avisar(contados.size ? "Todo coincide, no hay nada que corregir." : "Todavia no escribiste ningun conteo.");
-        if (!(await confirmar("Se corregira la cantidad de " + plural(cambios.length, "articulo.", "articulos."), "Aplicar"))) return;
+    titulo: "Conteo por partes: " + INVENTARIOS[invActivo], ancho: "media", protegida: true,
+    cuerpo: [h("p", { clase: "nota" }, "Elige que contar hoy y escribe lo que hay. Lo que dejes vacio no cambia. Puedes seguir vendiendo mientras cuentas. Los telefonos por IMEI se corrigen al editarlos."),
+      dos(categoria, texto), faltantes, caja,
+      boton("Guardar conteo", "", async () => {
+        if (contados.size === 0) return avisar("Todavia no escribiste ningun conteo.");
+        const cambios = [...contados].filter(([id, c]) => c.dif !== 0 && buscar("articulos", id)).map(([id, c]) => ({ id, cantidad: c.dif }));
+        if (cambios.length && !(await confirmar("Se corregira la cantidad de " + plural(cambios.length, "articulo.", "articulos."), "Aplicar"))) return;
         const m = moverStock(cambios, "Conteo fisico");
-        await guardar({ articulos: m.articulos, movimientos: m.movimientos });
+        const corregidos = new Map(m.articulos.map((a) => [a.id, a]));
+        const fecha = ahoraISO();
+        const articulos = [...contados.keys()].map((id) => corregidos.get(id) || buscar("articulos", id)).filter(Boolean).map((a) => ({ ...a, contado: fecha }));
+        await guardar({ articulos, movimientos: m.movimientos });
         refrescar();
         v.cerrar();
-        mostrarAviso("Inventario corregido");
+        mostrarAviso(cambios.length ? "Inventario corregido" : "Todo coincide. Conteo guardado");
       })],
   });
   pintar();

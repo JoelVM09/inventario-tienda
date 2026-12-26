@@ -3,9 +3,6 @@
 // sincronizar() sube lo anotado y baja lo que hicieron los demas. Sin internet, se sube despues.
 // Los permisos los revisa el servidor (ver supabase/migrations), no solo esta pantalla.
 
-// Esta clave es publica: sin una cuenta de la tienda no abre nada.
-const NUBE = { url: "https://vphhrovezcfqmrtrqoyr.supabase.co", clave: "sb_publishable_IIOjAbqhE8gj9Y3zpvn2Dw_oZIyRY4m" };
-if (location.hostname === "localhost" && localStorage.getItem("vm_nube_prueba")) NUBE.url = localStorage.getItem("vm_nube_prueba"); // servidor de prueba
 
 // ----- Conexion -----
 class ErrorNube extends Error { constructor(texto, estado) { super(texto); this.estado = estado; } } // estado 0 = sin internet
@@ -60,7 +57,7 @@ async function entrarNube(correo, clave) {
 
 // ----- Que cambio: solo se sube la diferencia, para no pisar lo que hizo otro equipo -----
 const SECRETOS = { articulos: ["estado"], ordenes: ["clave"], equipo: ["pin", "sal", "recuperacion"], fotos: ["data"] };
-const LISTAS_NUBE = { articulos: ["imeis"], ventas: ["abonos", "devoluciones", "historial"], ordenes: ["pagos", "historial", "piezas", "fotos"], clientes: ["interacciones"] };
+const LISTAS_NUBE = { articulos: ["imeis"], ventas: ["abonos", "devoluciones", "historial"], ordenes: ["pagos", "historial", "piezas", "fotos", "externos"], clientes: ["interacciones", "puntosAjustes"], donantes: ["partes"] };
 // Texto igual para dos objetos iguales, sin importar el orden de sus campos
 const canon = (x) => (Array.isArray(x) ? "[" + x.map((y) => canon(y ?? null)).join() + "]"
   : x && typeof x === "object" ? "{" + Object.keys(x).filter((k) => x[k] !== undefined).sort().map((k) => JSON.stringify(k) + ":" + canon(x[k])).join() + "}" : JSON.stringify(x ?? null));
@@ -452,8 +449,8 @@ function abrirLocal() { // la base de antes de la nube, sin crearla si no existe
 async function leerLocal() {
   const bd = await abrirLocal();
   if (!bd) return null;
-  const tablas = [...TABLAS, "fotos", "meta"];
-  const d = {};
+  const tablas = [...TABLAS, "fotos", "meta"].filter((t) => bd.objectStoreNames.contains(t)); // esa base pudo quedarse sin las tablas nuevas
+  const d = Object.fromEntries(TABLAS.map((t) => [t, []]));
   try {
     await new Promise((ok, mal) => {
       const tx = bd.transaction(tablas);
@@ -522,10 +519,11 @@ async function subirLocal(d) {
 
 // ----- Equipo con cuentas -----
 async function editarPersonaNube(p) {
-  formulario({
+  const f = formulario({
     titulo: p ? "Editar a " + p.nombre : "Agregar al equipo", ancho: "chica",
     campos: [!p && campo("Nombre", entrada("nombre", "", { required: true, maxlength: 40 })), campo("Rol", lista("rol", ROLES, p?.rol || "vendedor")),
       p && marca("activo", "Trabaja aqui actualmente", p.activo !== false), p && h("p", { clase: "nota" }, "Si lo desmarcas, pierde el acceso y la copia que tenga en su equipo se borra cuando se conecte.")],
+    extra: p && p.id !== sesion.persona && boton("Eliminar del equipo", "secundario peligro", () => eliminarPersona(p, f)),
     async alGuardar(d) {
       if (!p && db.equipo.some((e) => simple(e.nombre) === simple(d.nombre))) { await avisar("Ya hay alguien con ese nombre."); return false; }
       if (p && p.id === sesion.persona && (d.rol !== "dueño" || !d.activo)) { await avisar("No puedes quitarte a ti mismo el acceso de dueño."); return false; }

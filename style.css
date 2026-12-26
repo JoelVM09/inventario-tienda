@@ -287,3 +287,30 @@ button.estado-nube.verde { background: var(--verde-f); color: var(--verde-t); } 
 .menu-lado .estado-nube { align-self: flex-start; margin: .5rem .7rem; }
 .codigo-acceso { font-size: 1.5rem; font-weight: 700; letter-spacing: .08em; text-align: center; user-select: all; }
 .entrada progress, .ventana progress { width: 100%; }
+
+/* ===== Taller, ventas y dinero: lo agregado en la version 7 ===== */
+.nota-aviso.grave { background: var(--rojo-f); color: var(--rojo-t); }
+.trabajo { display: grid; gap: .7rem; padding: .8rem; border: 1px solid var(--linea); border-radius: 12px; background: var(--hundido); }
+.suma-trabajos { font-weight: 700; }
+.pasos-dx { display: grid; gap: .5rem; } .pasos-dx > div { display: grid; grid-template-columns: minmax(0, 1fr) 9rem; gap: .6rem; align-items: center; padding-bottom: .5rem; border-bottom: 1px dashed var(--linea); } .pasos-dx .marca { font-weight: 400; } .pasos-dx input[type="text"] { min-height: 40px; }
+@media (max-width: 480px) { .pasos-dx > div { grid-template-columns: minmax(0, 1fr); } }
+.externo { display: grid; gap: .4rem; padding: .7rem 0; border-bottom: 1px solid var(--linea); }
+.partes { display: flex; flex-wrap: wrap; gap: .4rem; } .partes button.parte:is(.verde, .gris, .rojo) { width: auto; min-height: 40px; padding: .25rem .8rem; border: 0; border-radius: 99px; background: var(--f); color: var(--t); font-size: .86rem; font-weight: 600; } button.parte:is(.gris, .rojo) { opacity: .75; text-decoration: line-through; }
+.billetes { display: flex; flex-wrap: wrap; gap: .4rem; } .billetes button { flex: 1 0 auto; min-height: 40px; padding: .2rem .7rem; font-size: .88rem; }
+label.linea-garantia { grid-column: 1 / -1; display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: .6rem; font-size: .85rem; font-weight: 400; color: var(--suave); } .linea-garantia input { width: 5rem; min-height: 40px; }
+.producto.agotado { opacity: .7; }
+.muestra-recibo { max-height: 70vh; overflow: auto; padding: .6rem; border-radius: 12px; background: var(--hundido); }
+.qr { display: block; } .etiqueta .qr { flex: 1; min-height: 0; max-width: 100%; } .qr-grande { width: 170px; border-radius: 10px; }
+.cartel-qr { text-align: center; } .cartel-qr .qr { width: 90mm; margin: 8mm auto; }
+
+/* ===== Catalogo para clientes ===== */
+.catalogo { padding-bottom: 90px; }
+.cat-cabeza { display: flex; align-items: center; gap: 1rem; padding: 1rem max(1rem, calc((100vw - 1080px) / 2)); background: var(--lado); color: #fff; } .cat-cabeza img { width: 72px; height: 72px; object-fit: contain; border-radius: 12px; } .cat-cabeza small { color: #c9d6ee; } .cat-cabeza h1 { font-size: 1.35rem; } .cat-cabeza:empty { display: none; }
+.cat-contenido { display: grid; grid-template-columns: minmax(0, 1fr); gap: .8rem; max-width: 1112px; margin: 0 auto; padding: 1rem; }
+.cat-buscar { position: sticky; top: 0; z-index: 5; padding: .4rem 0; background: var(--fondo); }
+.cat-chips .chip { min-width: 0; padding: .5rem 1rem; }
+.cat-rejilla { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: .8rem; } .cat-rejilla > :is(.vacio, .ver-mas) { grid-column: 1 / -1; }
+.cat-articulo { display: grid; grid-template-rows: auto 1fr auto; gap: .5rem; padding: .7rem; border: 1px solid var(--linea); border-radius: var(--radio); background: var(--papel); }
+.cat-foto { display: grid; place-items: center; aspect-ratio: 1; color: var(--suave); border-radius: 10px; background: var(--hundido); overflow: hidden; } .cat-foto img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.cat-sirve { color: var(--verde-t); font-weight: 600; } .cat-pie { display: grid; gap: .4rem; } .cat-pie b { font-size: 1.1rem; } .cat-pie .contador button { flex: 1; min-height: 42px; font-size: 1rem; } .cat-pie .contador span { flex: 1; }
+.cat-barra { position: fixed; inset: auto 0 0; z-index: 10; display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .8rem max(1rem, calc((100vw - 1080px) / 2)) calc(.8rem + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--linea); background: var(--papel); } .cat-barra b { display: block; font-size: 1.2rem; } .cat-barra button { width: auto; }

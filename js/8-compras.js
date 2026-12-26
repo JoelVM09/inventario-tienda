@@ -10,14 +10,24 @@ VISTAS.compras = {
   dibujar(cont) {
     const caja = h("div", { clase: "rejilla" });
     const acciones = h("div", { clase: "acciones-vista" });
+    const texto = h("input", { type: "search", placeholder: "Buscar pieza o proveedor", "aria-label": "Buscar precio" }), buscador = h("div", { clase: "buscar" }, texto);
+    texto.addEventListener("input", esperar(() => pintar()));
+    const fondos = h("div");
     const pintar = () => {
-      if (caraCompras === "ordenes") {
+      buscador.hidden = caraCompras !== "precios";
+      const s = caraCompras === "ordenes" && puedeVerFondos() && saldoFondos();
+      rellenar(fondos, s && h("div", { clase: "datos" }, dato("Para piezas (de reparaciones)", moneda(s.reparaciones), s.reparaciones < 0 ? "malo" : ""), dato("Para accesorios (de ventas)", moneda(s.ventas), s.ventas < 0 ? "malo" : "")));
+      if (caraCompras === "precios") {
+        acciones.replaceChildren(boton("+ Anotar precio", "", () => anotarPrecio()));
+        pintarPrecios(caja, texto.value);
+      } else if (caraCompras === "ordenes") {
         acciones.replaceChildren(boton("+ Nueva orden", "", () => editarCompra()), boton("Pedir lo que falta", "secundario", pedirFaltantes));
         listaPorPartes(caja, [...db.compras].sort((a, b) => Date.parse(b.fecha) - Date.parse(a.fecha)), (c) => {
           const p = buscar("proveedores", c.proveedorId);
           return h("article", { clase: "ficha" },
-            h("div", { clase: "ficha-cabeza" }, h("div", null, h("strong", null, p?.nombre || c.proveedor), h("small", null, numeroCompra(c) + ", " + formatoDia(c.fecha))), pastilla(...ESTADOS_COMPRA[c.estado])),
-            h("ul", null, c.items.map((i) => h("li", null, i.cantidad + " x " + i.nombre + " a " + moneda(i.costo)))),
+            h("div", { clase: "ficha-cabeza" }, h("div", null, h("strong", null, p?.nombre || c.proveedor), h("small", null, numeroCompra(c) + ", " + formatoDia(c.fecha) + ". Con dinero de " + AREAS[areaCompra(c)].toLowerCase())), pastilla(...ESTADOS_COMPRA[c.estado])),
+            h("ul", null, c.items.map((i) => h("li", null, i.cantidad + " x " + i.nombre + " a " + moneda(i.costo) + (i.garantiaDias ? ", garantia hasta " + formatoDia(sumarDias(i.garantiaDesde || c.fechaRecibida, i.garantiaDias)) : "")))),
+            c.ordenId && buscar("ordenes", c.ordenId) && h("p", null, pastilla("Pedido especial", "morado"), " ", h("a", { href: "#/reparaciones/" + c.ordenId }, folio(buscar("ordenes", c.ordenId)) + ", " + buscar("ordenes", c.ordenId).cliente)),
             h("p", null, h("strong", null, "Total " + moneda(totalCompra(c))), " ", c.pagada ? pastilla("Pagada", "verde") : c.estado !== "cancelada" && pastilla("Sin pagar", "rojo") || ""),
             h("div", { clase: "acciones" },
               c.estado === "pendiente" && boton("Recibir mercancia", "", () => recibirCompra(c)),
@@ -38,7 +48,7 @@ VISTAS.compras = {
         }, "Todavia no hay proveedores.");
       }
     };
-    agregar(cont, pestanas([["ordenes", "Ordenes de compra"], ["proveedores", "Proveedores"]], caraCompras, (v) => { caraCompras = v; pintar(); }), acciones, caja);
+    agregar(cont, pestanas([["ordenes", "Ordenes de compra"], ["precios", "Precios"], ["proveedores", "Proveedores"]], caraCompras, (v) => { caraCompras = v; pintar(); }), acciones, fondos, buscador, caja);
     pintar();
     return pintar;
   },
@@ -48,51 +58,57 @@ function editarProveedor(p) {
   const f = formulario({
     titulo: p ? "Editar proveedor" : "Nuevo proveedor",
     campos: [campo("Nombre", entrada("nombre", p?.nombre, { required: true })), dos(campo("Telefono", entrada("telefono", p?.telefono, { type: "tel", maxlength: 30 })), campo("Persona de contacto", entrada("contacto", p?.contacto))),
-      campo("Notas", area("notas", p?.notas, { placeholder: "Que vende, dias de entrega, condiciones" }))],
+      campo("Garantia que suele dar (dias)", entradaEntero("garantiaDias", p?.garantiaDias || "")), campo("Notas", area("notas", p?.notas, { placeholder: "Que vende, dias de entrega, condiciones" }))],
     extra: p && boton("Eliminar", "secundario peligro", async () => {
       if (await confirmar('Eliminar a "' + p.nombre + '"?\nSus ordenes de compra se conservan.', "Eliminar", true)) { await guardar({}, { proveedores: [p.id] }); refrescar(); f.cerrar(); }
     }),
-    async alGuardar(d) { await guardar({ proveedores: [{ ...(p || { id: nuevoId() }), ...d }] }); refrescar(); },
+    async alGuardar(d) { await guardar({ proveedores: [{ ...(p || { id: nuevoId() }), ...d, garantiaDias: Math.round(numero(d.garantiaDias)) }] }); refrescar(); },
   });
 }
 
-async function editarCompra(c, itemsIniciales) {
+// extra.ordenId: es un pedido especial para esa reparacion
+async function editarCompra(c, itemsIniciales, extra = {}) {
+  const orden = buscar("ordenes", extra.ordenId || c?.ordenId);
   if (db.proveedores.length === 0) { await avisar("Primero agrega un proveedor."); caraCompras = "proveedores"; navegar(); return editarProveedor(); }
   const items = (c?.items || itemsIniciales || []).map((i) => ({ ...i }));
   const nuevos = new Map(); // productos creados aqui: se guardan junto con la orden, todo o nada
   const caja = h("div", { clase: "lista" });
   const poner = (a, cantidad, costo) => { items.push({ id: a.id, nombre: nombreCompleto(a), cantidad, costo }); pintar(); caja.dispatchEvent(new Event("input", { bubbles: true })); };
-  const pintar = () => caja.replaceChildren(...items.map((i, n) => h("div", { clase: "renglon" }, (nuevos.get(i.id) || buscar("articulos", i.id))?.imagen && foto(nuevos.get(i.id) || buscar("articulos", i.id), "mini"), h("span", null, i.nombre, nuevos.has(i.id) && h("small", null, "Producto nuevo")),
+  const masBarato = (i) => { const p = preciosDe(i.id)[0]; return p && h("small", { clase: p.costo < i.costo ? "malo" : "" }, "Mas barato: " + nombreProveedor(p) + " a " + moneda(p.costo)); };
+  const pintar = () => caja.replaceChildren(...items.map((i, n) => h("div", { clase: "renglon" }, (nuevos.get(i.id) || buscar("articulos", i.id))?.imagen && foto(nuevos.get(i.id) || buscar("articulos", i.id), "mini"), h("span", null, i.nombre, nuevos.has(i.id) && h("small", null, "Producto nuevo"), masBarato(i)),
     h("input", { type: "number", min: 1, step: 1, value: i.cantidad, "aria-label": "Cantidad de " + i.nombre, onchange: (ev) => { i.cantidad = Math.max(1, Math.round(numero(ev.target.value))); pintar(); } }),
     h("input", { type: "number", min: 0, step: "0.01", value: i.costo, "aria-label": "Costo de " + i.nombre, onchange: (ev) => { i.costo = r2(Math.max(0, numero(ev.target.value))); pintar(); } }),
     boton("Quitar", "secundario", () => { items.splice(n, 1); pintar(); }))), h("p", { clase: "nota" }, "Cantidad y costo de cada unidad. Total: " + moneda(totalCompra({ items }))));
   pintar();
   formulario({
-    titulo: c ? "Editar " + numeroCompra(c) : "Nueva orden de compra", ancho: "media",
-    campos: [campo("Proveedor", lista("proveedorId", [...db.proveedores].sort(porNombre).map((p) => [p.id, p.nombre]), c?.proveedorId)), caja,
+    titulo: c ? "Editar " + numeroCompra(c) : orden ? "Pedido especial para " + folio(orden) : "Nueva orden de compra", ancho: "media",
+    campos: [orden && h("p", { clase: "nota" }, "Para " + equipoTexto(orden) + " de " + orden.cliente + ". Al recibirla, la pieza se pone en esa reparacion."), campo("Proveedor", lista("proveedorId", [...db.proveedores].sort(porNombre).map((p) => [p.id, p.nombre]), c?.proveedorId)), caja,
       boton("+ Agregar articulo", "secundario", async () => {
-        const a = await elegirArticulo({ titulo: "Que vas a comprar", filtro: (x) => !items.some((i) => i.id === x.id), detalle: (x) => "Quedan " + x.cantidad + ", ultimo costo " + moneda(x.costo) });
-        if (a) poner(a, Math.max(1, a.minimo * 2 - a.cantidad), a.costo);
+        const a = await elegirArticulo({ titulo: "Que vas a comprar", filtro: (x) => !items.some((i) => i.id === x.id), detalle: (x) => "Quedan " + x.cantidad + ", ultimo costo " + moneda(x.costo), ...(orden && { inventario: "piezas" }) });
+        if (a) poner(a, orden ? 1 : Math.max(1, a.minimo * 2 - a.cantidad), a.costo);
       }),
       puede("editar") ? boton("+ Producto nuevo", "secundario", () => productoNuevo((a, cantidad) => {
         const ya = items.find((i) => i.id === a.id);
         if (ya) { ya.cantidad += cantidad; return pintar(); }
         if (!buscar("articulos", a.id)) nuevos.set(a.id, a);
         poner(a, cantidad, a.costo);
-      }, [...nuevos.values()].filter((a) => items.some((i) => i.id === a.id)))) : h("p", { clase: "nota" }, "Si el articulo es nuevo, pide al dueño que lo cree en Inventario."), campo("Nota", entrada("nota", c?.nota))],
+      }, [...nuevos.values()].filter((a) => items.some((i) => i.id === a.id)), orden || items.some((i) => (nuevos.get(i.id) || buscar("articulos", i.id))?.inventario === "piezas"))) : h("p", { clase: "nota" }, "Si el articulo es nuevo, pide al dueño que lo cree en Inventario."), h("p", { clase: "nota" }, "Las piezas se pagan con el dinero de reparaciones y los accesorios con el de ventas: van en ordenes separadas."), campo("Nota", entrada("nota", c?.nota))],
     async alGuardar(d) {
       if (items.length === 0) { await avisar("Agrega al menos un articulo."); return false; }
+      const areas = new Set(items.map((i) => areaInventario((nuevos.get(i.id) || buscar("articulos", i.id))?.inventario)));
+      if (areas.size > 1) { await avisar("Esta orden mezcla piezas y accesorios. Haz una para cada cosa, porque se pagan con dinero distinto."); return false; }
       const crear = items.filter((i) => nuevos.has(i.id)).map((i) => ({ ...nuevos.get(i.id), costo: i.costo }));
-      await guardar({ ...(crear.length && { articulos: crear }), compras: [{ ...(c || { id: nuevoId(), numero: siguiente("compras", "numero"), ...conSerie(), fecha: ahoraISO(), estado: "pendiente" }), ...d, proveedor: buscar("proveedores", d.proveedorId)?.nombre || "", items }] });
+      await guardar({ ...(crear.length && { articulos: crear }), compras: [{ ...(c || { id: nuevoId(), numero: siguiente("compras", "numero"), ...conSerie(), fecha: ahoraISO(), estado: "pendiente" }), ...d, proveedor: buscar("proveedores", d.proveedorId)?.nombre || "", items, area: [...areas][0], ...(orden && { ordenId: orden.id }) }],
+        ...(orden && !c && enTaller(orden) && { ordenes: [conHistorial(buscar("ordenes", orden.id), "Pedido especial: " + items.map((i) => i.cantidad + " x " + i.nombre).join(", "), { estado: "pieza", fechaListo: "", piezaEsperada: items.map((i) => i.nombre).join(", ") })] }) });
       refrescar();
     },
   });
 }
 
 // Un producto que todavia no esta en el inventario. Entra con cantidad 0: las unidades se suman al recibir la orden.
-function productoNuevo(alListo, recienCreados) {
+function productoNuevo(alListo, recienCreados, dePiezas) {
   const categoria = lista("categoria", []);
-  const donde = lista("inventario", [["telefonos", INVENTARIOS.telefonos], ["piezas", INVENTARIOS.piezas]], invActivo === "piezas" ? "piezas" : "telefonos");
+  const donde = lista("inventario", [["telefonos", INVENTARIOS.telefonos], ["piezas", INVENTARIOS.piezas]], dePiezas || invActivo === "piezas" ? "piezas" : "telefonos");
   const textoPrecio = h("span");
   const cambiar = () => {
     categoria.replaceChildren(h("option", { value: "" }, "Selecciona"), ...cfg.categorias[donde.value].map((x) => h("option", { value: x }, x)));
@@ -134,22 +150,31 @@ function productoNuevo(alListo, recienCreados) {
 }
 
 async function pedirFaltantes() {
-  const faltan = db.articulos.filter((a) => seVende(a) && a.estado !== "disponible" && !db.compras.some((c) => c.estado === "pendiente" && c.items.some((i) => i.id === a.id))).sort(porNombre);
+  let faltan = db.articulos.filter((a) => seVende(a) && a.estado !== "disponible" && !db.compras.some((c) => c.estado === "pendiente" && c.items.some((i) => i.id === a.id))).sort(porNombre);
   if (faltan.length === 0) return avisar("No hay articulos agotados o con stock bajo que no esten ya pedidos.");
+  const areas = [...new Set(faltan.map((a) => a.inventario))];
+  if (areas.length > 1) { // van en ordenes separadas, cada una con su dinero
+    const cual = await preguntar("Que vas a pedir?", h("p", { clase: "texto" }, "Se pagan con dinero distinto, asi que van en ordenes separadas."), areas.map((x) => [INVENTARIOS[x] + " (" + faltan.filter((a) => a.inventario === x).length + ")", "secundario", x]));
+    if (!cual) return;
+    faltan = faltan.filter((a) => a.inventario === cual);
+  }
   editarCompra(null, faltan.map((a) => ({ id: a.id, nombre: nombreCompleto(a), cantidad: Math.max(1, a.minimo * 2 - a.cantidad), costo: a.costo })));
 }
 
 function recibirCompra(c) {
+  const proveedor = buscar("proveedores", c.proveedorId);
+  const garantiaUsual = (i) => { const p = db.precios.filter((x) => x.articuloId === i.id && x.proveedorId === c.proveedorId && x.garantiaDias).sort((a, b) => b.fecha.localeCompare(a.fecha))[0]; return p?.garantiaDias || proveedor?.garantiaDias || ""; };
   formulario({
     titulo: "Recibir " + numeroCompra(c), guardar: "Sumar al inventario", ancho: "media",
     campos: [h("p", { clase: "nota" }, "Confirma lo que llego de verdad. El precio de compra se actualiza con el promedio entre lo que tenias y lo que llego."),
       c.items.map((i, n) => {
         const a = buscar("articulos", i.id);
         return h("fieldset", null, h("legend", null, i.nombre + (a ? "" : " (ya no existe)")), a && dos(campo("Llegaron", entradaEntero("n" + n, i.cantidad, { required: true })), campo("Costo por unidad", entradaDinero("c" + n, i.costo, { required: true }))),
+          a && dos(campo("Garantia del proveedor (dias)", entradaEntero("g" + n, garantiaUsual(i)), "Vacio si no da."), campo("Empieza el", entrada("d" + n, fechaLocal(), { type: "date" }))),
           a?.porImei && campo("IMEI recibidos", area("i" + n, "", { rows: 3, maxlength: 20000, placeholder: "Un IMEI por linea" })));
       })],
     async alGuardar(d) {
-      const cambios = [], items = [];
+      const cambios = [], items = [], precios = [];
       for (const [n, i] of c.items.entries()) {
         const a = buscar("articulos", i.id);
         const cantidad = Math.round(numero(d["n" + n])), costo = r2(numero(d["c" + n]));
@@ -159,25 +184,34 @@ function recibirCompra(c) {
         const repetido = poner.find((x) => db.articulos.some((y) => y.imeis.some((z) => z.imei === x)));
         if (repetido) { await avisar("El IMEI " + repetido + " ya esta en el inventario."); return false; }
         const promedio = a.cantidad > 0 && a.costo > 0 ? r2((a.cantidad * a.costo + cantidad * costo) / (a.cantidad + cantidad)) : costo;
-        cambios.push({ id: a.id, cantidad, poner, costo: promedio });
-        items.push({ ...i, cantidad, costo });
+        const garantiaDias = Math.round(numero(d["g" + n])), desde = new Date((d["d" + n] || fechaLocal()) + "T12:00:00").toISOString();
+        const lote = { proveedor: proveedor?.nombre || c.proveedor || "Proveedor", desde, hasta: garantiaDias > 0 ? sumarDias(desde, garantiaDias) : "" };
+        cambios.push({ id: a.id, cantidad, poner, costo: promedio, lote });
+        items.push({ ...i, cantidad, costo, ...(garantiaDias > 0 && { garantiaDias, garantiaDesde: desde }) });
+        precios.push({ id: nuevoId() + n, articuloId: a.id, nombre: nombreCompleto(a), proveedorId: c.proveedorId, proveedor: lote.proveedor, costo, garantiaDias, nota: "", fecha: ahoraISO() });
       }
       if (cambios.length === 0) { await avisar("No hay nada que recibir."); return false; }
       const m = moverStock(cambios, "Compra " + numeroCompra(c));
       // si llego menos de lo pedido, la orden queda con lo que llego: es lo que se debe pagar
       const nueva = { ...buscar("compras", c.id), items, estado: "recibida", fechaRecibida: ahoraISO() };
-      await guardar({ articulos: m.articulos, movimientos: m.movimientos, compras: [nueva] });
+      await guardar({ articulos: m.articulos, movimientos: m.movimientos, compras: [nueva], precios });
       refrescar();
       mostrarAviso("Mercancia sumada al inventario");
-      if (!nueva.pagada && (await confirmar("Registrar ahora el pago de " + moneda(totalCompra(nueva)) + "?", "Pagar"))) pagarCompra(nueva);
+      if (!nueva.pagada && (await confirmar("Registrar ahora el pago de " + moneda(totalCompra(nueva)) + "?", "Pagar"))) await pagarCompra(nueva);
+      const orden = nueva.ordenId && buscar("ordenes", nueva.ordenId);
+      if (orden && enTaller(orden) && puede("reparaciones") && (await confirmar("Llego la pieza para " + folio(orden) + " (" + equipoTexto(orden) + " de " + orden.cliente + ").", "Ponerla en la reparacion"))) for (const i of items) await usarPieza(orden, buscar("articulos", i.id), i.cantidad);
+      const esperan = db.espera.filter((e) => e.estado === "esperando" && llegoPara(e).some((a) => items.some((i) => i.id === a.id)));
+      if (esperan.length && puede(VISTAS.espera.permiso) && (await confirmar("Llego algo que esperaban: " + esperan.map((e) => e.cliente + " (" + e.que + ")").join(", ") + ".", "Ver lista de espera"))) location.hash = "#/espera";
     },
   });
 }
 
 async function pagarCompra(c) {
-  const como = await preguntar("Pagar " + moneda(totalCompra(c)), h("p", { clase: "texto" }, "De donde sale el dinero?"), [["Efectivo de la caja", "", "efectivo"], ["Transferencia", "", "transferencia"], ["Tarjeta", "", "tarjeta"], ["Cancelar", "secundario", null]]);
+  const area = areaCompra(c), hay = puedeVerFondos() ? saldoFondos()[area] : null, total = totalCompra(c);
+  if (hay !== null && hay < total && !(await confirmar("No alcanza: " + AREAS[area].toLowerCase() + " tiene " + moneda(hay) + " y esta orden cuesta " + moneda(total) + ".\nSi sigues, queda en negativo. Tambien puedes pasar dinero de una parte a otra en Caja y gastos.", "Pagar igual", true))) return;
+  const como = await elegirMetodo("Pagar " + moneda(total), "Sale del dinero de " + AREAS[area].toLowerCase() + (hay !== null ? ", que tiene " + moneda(hay) : "") + ".");
   if (!como) return;
-  await guardar({ compras: [{ ...buscar("compras", c.id), pagada: ahoraISO() }], dinero: [anotarDinero("compra", -totalCompra(c), como, "Compra " + numeroCompra(c) + " a " + (c.proveedor || "proveedor"), { ref: c.id })] });
+  await guardar({ compras: [{ ...buscar("compras", c.id), pagada: ahoraISO() }], dinero: [anotarDinero("compra", -totalCompra(c), como, "Compra " + numeroCompra(c) + " a " + (c.proveedor || "proveedor"), { ref: c.id, area })] });
   refrescar();
   mostrarAviso("Pago registrado");
 }

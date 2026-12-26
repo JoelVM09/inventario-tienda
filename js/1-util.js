@@ -32,6 +32,10 @@ const ICONOS = {
   compras: "M1 4h14v12H1zM15 9h4l4 4v3h-8zM5.5 20a2 2 0 1 0 0-4 2 2 0 0 0 0 4M18.5 20a2 2 0 1 0 0-4 2 2 0 0 0 0 4",
   compat: "M7 2h7v14H7zM10 20h9V7M10 5h1",
   notas: "M5 3h10l4 4v14H5zM14 3v5h5M8 12h8M8 16h6",
+  espera: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M12 7v5l3 2",
+  escudo: "M12 3l8 3v6c0 5-3.500 8-8 9-4.500-1-8-4-8-9V6zM8.500 12l2.500 2.500 4.500-5",
+  cotizar: "M5 3h14v18H5zM9 7h6M9 11h6M9 15h2M14 15h1M9 18h2M14 18h1",
+  placa: "M6 6h12v12H6zM10 10h4v4h-4zM9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4",
   reportes: "M4 20V10M10 20V4M16 20v-7M22 20H2",
   comisiones: "M19 5L5 19M7.5 9a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5M16.5 20a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5",
   ajustes: "M4 7h10M18 7h2M4 17h2M10 17h10M16 9.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5M8 19.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5",
@@ -330,6 +334,11 @@ function descargarArchivo(contenido, nombreArchivo, tipo) {
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
+// ----- Direccion de la nube (la usan la app y el catalogo para clientes) -----
+// Esta clave es publica: sin una cuenta de la tienda no abre nada.
+const NUBE = { url: "https://vphhrovezcfqmrtrqoyr.supabase.co", clave: "sb_publishable_IIOjAbqhE8gj9Y3zpvn2Dw_oZIyRY4m" };
+if (location.hostname === "localhost" && localStorage.getItem("vm_nube_prueba")) NUBE.url = localStorage.getItem("vm_nube_prueba"); // servidor de prueba
+
 // ----- WhatsApp -----
 function telefonoWA(tel) {
   const n = String(tel || "").replace(/\D/g, "");
@@ -370,6 +379,107 @@ function codigoBarras(texto) {
   p.setAttribute("d", d);
   svg.append(p);
   return svg;
+}
+
+// ----- Codigo QR (versiones 1 a 6, correccion M: hasta 106 letras) -----
+const QR_TAM = [[16, 10, 1], [28, 16, 1], [44, 26, 1], [32, 18, 2], [43, 24, 2], [27, 16, 4]]; // por version: datos y correccion de cada bloque, y cuantos bloques
+function matrizQR(texto) {
+  const letras = [...new TextEncoder().encode(texto)];
+  const v = QR_TAM.findIndex(([d, , b]) => letras.length <= d * b - 2);
+  if (!letras.length || v < 0) return null;
+  const [porBloque, correccion, bloques] = QR_TAM[v];
+  // Datos: modo byte (4 bits), largo (8 bits), letras y relleno
+  const bits = [0, 1, 0, 0];
+  const poner = (n, largo) => { for (let i = largo - 1; i >= 0; i--) bits.push((n >> i) & 1); };
+  poner(letras.length, 8);
+  letras.forEach((b) => poner(b, 8));
+  const cabe = porBloque * bloques * 8;
+  for (let i = 0; i < 4 && bits.length < cabe; i++) bits.push(0);
+  while (bits.length % 8) bits.push(0);
+  for (let i = 0; bits.length < cabe; i++) poner(i % 2 ? 0x11 : 0xec, 8);
+  const datos = Array.from({ length: cabe / 8 }, (_, i) => bits.slice(i * 8, i * 8 + 8).reduce((n, b) => n * 2 + b, 0));
+  // Correccion de errores (Reed-Solomon)
+  const mult = (x, y) => { let z = 0; for (let i = 7; i >= 0; i--) { z = (z << 1) ^ ((z >>> 7) * 0x11d); z ^= ((y >>> i) & 1) * x; } return z; };
+  const divisor = Array(correccion - 1).fill(0).concat(1);
+  for (let i = 0, raiz = 1; i < correccion; i++, raiz = mult(raiz, 2)) for (let j = 0; j < correccion; j++) divisor[j] = mult(divisor[j], raiz) ^ (divisor[j + 1] || 0);
+  const partes = Array.from({ length: bloques }, (_, b) => datos.slice(b * porBloque, (b + 1) * porBloque));
+  const correcciones = partes.map((p) => { const resto = Array(correccion).fill(0); for (const x of p) { const f = x ^ resto.shift(); resto.push(0); divisor.forEach((d, i) => { resto[i] ^= mult(d, f); }); } return resto; });
+  const final = [];
+  for (let i = 0; i < porBloque; i++) for (const p of partes) final.push(p[i]);
+  for (let i = 0; i < correccion; i++) for (const c of correcciones) final.push(c[i]);
+  // Dibujo fijo: las tres esquinas, las lineas punteadas y el cuadro pequeño
+  const lado = v * 4 + 21;
+  const m = Array.from({ length: lado }, () => Array(lado).fill(0)), fijo = Array.from({ length: lado }, () => Array(lado).fill(false));
+  const punto = (x, y, n) => { if (x >= 0 && y >= 0 && x < lado && y < lado) { m[y][x] = n ? 1 : 0; fijo[y][x] = true; } };
+  for (let i = 0; i < lado; i++) { punto(6, i, i % 2 === 0); punto(i, 6, i % 2 === 0); }
+  for (const [cx, cy] of [[3, 3], [lado - 4, 3], [3, lado - 4]]) for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) { const d = Math.max(Math.abs(dx), Math.abs(dy)); punto(cx + dx, cy + dy, d !== 2 && d !== 4); }
+  if (v > 0) for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) punto(lado - 7 + dx, lado - 7 + dy, Math.max(Math.abs(dx), Math.abs(dy)) !== 1);
+  const formato = (mascara) => {
+    let resto = mascara;
+    for (let i = 0; i < 10; i++) resto = (resto << 1) ^ ((resto >>> 9) * 0x537);
+    const f = ((mascara << 10) | resto) ^ 0x5412, b = (i) => (f >>> i) & 1;
+    for (let i = 0; i <= 5; i++) punto(8, i, b(i));
+    punto(8, 7, b(6)); punto(8, 8, b(7)); punto(7, 8, b(8));
+    for (let i = 9; i < 15; i++) punto(14 - i, 8, b(i));
+    for (let i = 0; i < 8; i++) punto(lado - 1 - i, 8, b(i));
+    for (let i = 8; i < 15; i++) punto(8, lado - 15 + i, b(i));
+    punto(8, lado - 8, 1);
+  };
+  formato(0);
+  // Los datos suben y bajan en zigzag, de derecha a izquierda
+  let n = 0;
+  for (let derecha = lado - 1; derecha >= 1; derecha -= 2) {
+    if (derecha === 6) derecha = 5;
+    for (let fila = 0; fila < lado; fila++) for (let j = 0; j < 2; j++) {
+      const x = derecha - j, y = ((derecha + 1) & 2) === 0 ? lado - 1 - fila : fila;
+      if (!fijo[y][x] && n < final.length * 8) { m[y][x] = (final[n >> 3] >>> (7 - (n & 7))) & 1; n++; }
+    }
+  }
+  // De las 8 mascaras se usa la que deja menos manchas, para que se lea mejor
+  const MASCARAS = [(x, y) => (x + y) % 2, (x, y) => y % 2, (x) => x % 3, (x, y) => (x + y) % 3, (x, y) => (Math.floor(x / 3) + Math.floor(y / 2)) % 2,
+    (x, y) => ((x * y) % 2) + ((x * y) % 3), (x, y) => (((x * y) % 2) + ((x * y) % 3)) % 2, (x, y) => (((x + y) % 2) + ((x * y) % 3)) % 2];
+  const aplicar = (k) => { for (let y = 0; y < lado; y++) for (let x = 0; x < lado; x++) if (!fijo[y][x] && MASCARAS[k](x, y) === 0) m[y][x] ^= 1; };
+  const manchas = () => {
+    let p = 0, oscuros = 0;
+    for (let a = 0; a < lado; a++) for (const leer of [(i) => m[a][i], (i) => m[i][a]]) for (let i = 1, seguidos = 1; i < lado; i++) { seguidos = leer(i) === leer(i - 1) ? seguidos + 1 : 1; if (seguidos === 5) p += 3; else if (seguidos > 5) p++; }
+    for (let y = 0; y < lado; y++) for (let x = 0; x < lado; x++) { oscuros += m[y][x]; if (x && y && m[y][x] === m[y - 1][x] && m[y][x] === m[y][x - 1] && m[y][x] === m[y - 1][x - 1]) p += 3; }
+    return p + Math.floor(Math.abs(oscuros * 20 - lado * lado * 10) / (lado * lado)) * 10;
+  };
+  let mejor = 0, menos = Infinity;
+  for (let k = 0; k < 8; k++) { aplicar(k); formato(k); const p = manchas(); if (p < menos) { menos = p; mejor = k; } aplicar(k); }
+  aplicar(mejor); formato(mejor);
+  return m;
+}
+function codigoQR(texto) {
+  const m = matrizQR(texto);
+  if (!m) return null;
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 " + (m.length + 8) + " " + (m.length + 8)); // 4 puntos blancos alrededor: sin ellos no se lee
+  svg.setAttribute("class", "qr");
+  const fondo = document.createElementNS("http://www.w3.org/2000/svg", "path"), p = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  fondo.setAttribute("d", "M0 0h" + (m.length + 8) + "v" + (m.length + 8) + "H0z"); fondo.setAttribute("fill", "#fff");
+  p.setAttribute("d", m.map((fila, y) => fila.map((n, x) => (n ? "M" + (x + 4) + " " + (y + 4) + "h1v1h-1z" : "")).join("")).join("")); p.setAttribute("fill", "#000");
+  svg.append(fondo, p);
+  return svg;
+}
+
+// ----- Modelos de telefono (los usan Compatibilidad, el inventario y el catalogo para clientes) -----
+// "Samsung Galaxy A15" y "Samsung A15" son lo mismo, igual que "Motorola G24" y "Moto G24" o "Xiaomi Redmi 13C" y "Redmi 13C"
+const claveModelo = (t) => simple(t).replace(/[^a-z0-9+]+/g, " ").trim()
+  .replace(/\b(samsung )?galaxy /g, "samsung ").replace(/\bmotorola( moto)?\b/g, "moto").replace(/\bxiaomi (?=redmi|poco)/g, "");
+// "A15" basta para encontrar "Samsung A15" (pero no "Samsung A15 Pro")
+const esModelo = (modelo, clave) => {
+  const m = claveModelo(modelo);
+  return m === clave || (/[a-z]/.test(clave) && /\d/.test(clave) && m.endsWith(" " + clave));
+};
+// El articulo sirve para ese modelo? Usa el campo "Modelos compatibles"; si esta vacio, mira el nombre.
+// Cuida que "iPhone 11" no encuentre "iPhone 11 Pro Max".
+function sirvePara(a, modelo) {
+  const m = claveModelo(modelo);
+  if (!m) return false;
+  if (a.modelos) return separarComas(a.modelos).some((x) => esModelo(x, m));
+  const seguro = m.replace(/[+]/g, "\\+");
+  return new RegExp("(^| )" + seguro + "(?! (pro|max|plus|mini|ultra|lite|fe|note|se|air|prime|neo|edge|power|hd|turbo)( |$))( |$)").test(claveModelo(a.nombre + " " + a.variante));
 }
 
 // ----- Excel (.xlsx): es un ZIP con textos adentro, aqui se arma sin librerias -----

@@ -8,11 +8,29 @@ const filtroOrdenes = { ver: "taller", texto: "", tecnico: "" };
 const textoOrden = (o) => [folio(o), o.cliente, o.telefono, equipoTexto(o), o.imei, o.falla, o.tecnico].join(" ");
 const diasListo = (o) => (o.estado === "listo" && o.fechaListo ? diasDesde(o.fechaListo) : 0);
 const atrasada = (o) => enTaller(o) && o.estado !== "listo" && o.fechaPrometida && o.fechaPrometida < fechaLocal();
+const enOtroTaller = (o) => (o.externos || []).some((x) => x.estado === "fuera");
+const PLAZOS_ABANDONO = [90, 60, 30]; // dias listo sin que lo retiren
+const abandono = (o) => PLAZOS_ABANDONO.find((d) => diasListo(o) >= d) || 0;
 // Copia de la orden con una linea mas en su historial
 const conHistorial = (o, texto, cambios) => ({ ...o, ...cambios, historial: [...(o.historial || []), { fecha: ahoraISO(), texto, usuario: usuarioNombre() }] });
 const datosPlantilla = (o) => ({
   cliente: o.cliente, negocio: cfg.negocio.nombre, equipo: equipoTexto(o), folio: folio(o), saldo: moneda(saldoOrden(o)), dias: String(diasListo(o)), estado: estadoOrden(o.estado)[1],
 });
+
+// ----- Equipos que vuelven: se reconocen por el IMEI o la serie -----
+const PALABRAS_COMUNES = new Set(["telefono", "equipo", "celular", "cliente", "cuando", "tiene", "despues", "siempre", "nunca", "cambio", "problema", "revisar", "falla", "funciona"]);
+const palabrasFalla = (t) => simple(t).split(/[^a-z0-9]+/).filter((p) => p.length >= 5 && !PALABRAS_COMUNES.has(p));
+// { anteriores, misma }: "misma" es la orden anterior que entro por el mismo servicio o con la misma falla
+function reincidencia(o) {
+  if (!o.imei) return null;
+  const anteriores = db.ordenes.filter((x) => x.id !== o.id && x.imei === o.imei && (!o.fecha || Date.parse(x.fecha) < Date.parse(o.fecha))).sort((a, b) => Date.parse(b.fecha) - Date.parse(a.fecha));
+  if (anteriores.length === 0) return null;
+  const servicios = new Set(trabajosOrden(o).map((t) => t.servicio).filter((s) => s && s !== "Otros"));
+  const palabras = new Set(trabajosOrden(o).flatMap((t) => palabrasFalla(t.falla)));
+  return { anteriores, misma: anteriores.find((x) => x.id === o.garantiaDe || trabajosOrden(x).some((t) => servicios.has(t.servicio) || palabrasFalla(t.falla).some((p) => palabras.has(p)))) };
+}
+// Primero lo urgente, despues lo que volvio por la misma falla, despues lo mas reciente
+const pesoOrden = (o) => (enTaller(o) ? (o.urgente ? 2 : 0) + (reincidencia(o)?.misma ? 1 : 0) : 0);
 
 VISTAS.reparaciones = {
   titulo: "Reparaciones", ico: "reparar", permiso: "reparaciones",
@@ -22,20 +40,20 @@ VISTAS.reparaciones = {
     const texto = h("input", { type: "search", value: f.texto, placeholder: "Buscar por cliente, orden, equipo o IMEI", "aria-label": "Buscar orden" });
     const estados = h("div", { clase: "chips deslizar" });
     const caja = h("div", { clase: "rejilla" });
-    const pasa = (o, ver) => (ver === "taller" ? enTaller(o) : ver === "todas" ? true : ver === "atrasadas" ? atrasada(o) : ver === "olvidadas" ? diasListo(o) >= cfg.retiro.recordar : o.estado === ver);
+    const pasa = (o, ver) => (ver === "taller" ? enTaller(o) : ver === "todas" ? true : ver === "atrasadas" ? atrasada(o) : ver === "olvidadas" ? diasListo(o) >= cfg.retiro.recordar : ver === "urgentes" ? enTaller(o) && !!o.urgente : ver === "externos" ? enOtroTaller(o) : ver.startsWith("dias") ? abandono(o) === Number(ver.slice(4)) : o.estado === ver);
     const pintar = () => {
       const chip = (ver, nombre, color) => {
         const n = db.ordenes.filter((o) => pasa(o, ver)).length;
         return h("button", { type: "button", clase: "chip " + color, "aria-pressed": String(f.ver === ver), onclick: () => { f.ver = ver; pintar(); } }, h("strong", null, String(n)), h("span", null, nombre));
       };
       const lugar = estados.scrollLeft;
-      estados.replaceChildren(chip("taller", "En el taller", ""), ...ESTADOS_ORDEN.map(([e, n, c]) => chip(e, n, c)), chip("atrasadas", "Atrasadas", "rojo"), chip("olvidadas", "Sin retirar", "ambar"), chip("todas", "Todas", "gris"));
+      estados.replaceChildren(chip("taller", "En el taller", ""), chip("urgentes", "Urgentes", "rojo"), ...ESTADOS_ORDEN.map(([e, n, c]) => chip(e, n, c)), chip("atrasadas", "Atrasadas", "rojo"), chip("externos", "En otro taller", "morado"), chip("olvidadas", "Sin retirar", "ambar"), ...[...PLAZOS_ABANDONO].reverse().map((d) => chip("dias" + d, d + "+ dias listo", "rojo")), chip("todas", "Todas", "gris"));
       estados.scrollLeft = lugar;
-      listaPorPartes(caja, db.ordenes.filter((o) => (f.texto ? true : pasa(o, f.ver)) && coincide(f.texto, textoOrden(o))).sort((a, b) => Date.parse(b.fecha) - Date.parse(a.fecha)), tarjetaOrden,
+      listaPorPartes(caja, db.ordenes.filter((o) => (f.texto ? true : pasa(o, f.ver)) && coincide(f.texto, textoOrden(o))).map((o) => [o, pesoOrden(o)]).sort(([a, x], [b, y]) => y - x || Date.parse(b.fecha) - Date.parse(a.fecha)).map(([o]) => o), tarjetaOrden,
         db.ordenes.length === 0 ? "Todavia no hay reparaciones. Usa Recibir equipo para registrar la primera." : "No hay ordenes aqui.");
     };
     texto.addEventListener("input", esperar(() => { f.texto = texto.value; pintar(); }));
-    agregar(cont, h("div", { clase: "acciones-vista" }, boton("+ Recibir equipo", "rojo", () => editarOrden())), h("div", { clase: "buscar" }, texto), estados, caja);
+    agregar(cont, h("div", { clase: "acciones-vista" }, boton("+ Recibir equipo", "rojo", () => editarOrden()), boton("Diagnosticos rapidos", "secundario", verPlantillas)), h("div", { clase: "buscar" }, texto), estados, caja);
     pintar();
     return pintar;
   },
@@ -43,13 +61,16 @@ VISTAS.reparaciones = {
 
 function tarjetaOrden(o) {
   const e = estadoOrden(o.estado);
-  return h("a", { clase: "ficha orden borde-" + e[2], href: "#/reparaciones/" + o.id },
+  const vuelve = enTaller(o) && reincidencia(o)?.misma;
+  return h("a", { clase: "ficha orden borde-" + (vuelve || (o.urgente && enTaller(o)) ? "rojo" : e[2]), href: "#/reparaciones/" + o.id },
     h("div", { clase: "ficha-cabeza" }, h("strong", null, equipoTexto(o)), pastilla(e[1], e[2])),
     h("small", null, folio(o) + ". " + o.cliente + (o.tecnico ? ". Tecnico: " + o.tecnico : "")),
     h("p", null, o.falla),
+    (vuelve || (enTaller(o) && (o.urgente || enOtroTaller(o) || faltaDeposito(o) > 0))) && h("p", { clase: "pastillas" }, o.urgente && enTaller(o) && pastilla("URGENTE", "rojo"), vuelve && pastilla("Volvio por la misma falla (" + folio(vuelve) + ")", "rojo"),
+      enOtroTaller(o) && pastilla("En otro taller", "morado"), faltaDeposito(o) > 0 && pastilla("Falta deposito de " + moneda(faltaDeposito(o)), "ambar")),
     h("div", { clase: "ficha-pie" }, h("small", null, "Recibido " + formatoDia(o.fecha)),
       atrasada(o) && pastilla("Prometido para el " + formatoDia(o.fechaPrometida), "rojo"),
-      diasListo(o) >= cfg.retiro.recordar && pastilla("Sin retirar hace " + diasListo(o) + " dias", diasListo(o) >= cfg.retiro.limite ? "rojo" : "ambar"),
+      diasListo(o) >= cfg.retiro.recordar && pastilla((abandono(o) ? "Abandonado: " : "") + "sin retirar hace " + diasListo(o) + " dias", abandono(o) || diasListo(o) >= cfg.retiro.limite ? "rojo" : "ambar"),
       saldoOrden(o) > 0 && o.precio > 0 && h("b", null, "Debe " + moneda(saldoOrden(o)))));
 }
 
@@ -88,8 +109,49 @@ function imeiCorrecto(t) {
   return [...t].reduce((s, c, i) => { const n = Number(c) * (i % 2 ? 2 : 1); return s + (n > 9 ? n - 9 : n); }, 0) % 10 === 0;
 }
 
+// Fallas del equipo: cada una con su servicio, su precio y su garantia. El precio de la orden es la suma.
+function zonaTrabajos(iniciales, alCambiar = () => {}) {
+  const filas = [];
+  let cuantas = 0;
+  const caja = h("div", { clase: "apilado" });
+  const total = () => sumar(filas, (f) => numero(f.precio.value));
+  const leer = () => filas.map((f) => ({ servicio: f.servicio.value, falla: f.falla.value.trim(), precio: r2(Math.max(0, numero(f.precio.value))), garantiaDias: Math.max(0, Math.round(numero(f.garantia.value))) }));
+  const pintar = () => {
+    caja.replaceChildren(...filas.map((f, n) => { f.titulo.textContent = "Falla " + (n + 1); f.cabeza.hidden = filas.length === 1; return f.nodo; }));
+    alCambiar(total());
+  };
+  const poner = (t) => {
+    const n = cuantas++ || "";
+    const f = {
+      servicio: lista("servicio" + n, [...new Set([...cfg.servicios, t.servicio].filter(Boolean))], t.servicio || cfg.servicios[0]), falla: area("falla" + n, t.falla, { required: true, rows: 2 }),
+      precio: entradaDinero("precio" + n, t.precio || 0, { required: true }), garantia: entradaEntero("garantiaDias" + n, t.garantiaDias ?? cfg.garantias.reparacion), titulo: h("strong"),
+    };
+    f.cabeza = h("div", { clase: "ficha-cabeza" }, f.titulo, boton("Quitar", "secundario", () => { filas.splice(filas.indexOf(f), 1); pintar(); caja.dispatchEvent(new Event("input", { bubbles: true })); }));
+    f.nodo = h("div", { clase: "trabajo" }, f.cabeza, campo("Falla que reporta el cliente", f.falla), h("div", { clase: "fila-2" }, campo("Servicio", f.servicio), campo("Precio al cliente", f.precio)), campo("Garantia (dias)", f.garantia));
+    filas.push(f);
+  };
+  (iniciales.length ? iniciales : [{}]).forEach(poner);
+  caja.addEventListener("input", () => alCambiar(total()));
+  pintar();
+  return { nodo: h("div", { clase: "campo" }, caja, boton("+ Agregar otra falla", "secundario", () => { poner({}); pintar(); filas[filas.length - 1].falla.focus(); })), leer, total };
+}
+const resumenTrabajos = (trabajos) => ({ trabajos, servicio: trabajos[0].servicio, falla: trabajos.map((t) => t.falla).filter(Boolean).join("; "), precio: sumar(trabajos, (t) => t.precio), garantiaDias: Math.max(...trabajos.map((t) => t.garantiaDias)) });
+
+// "inicial" trae datos para una orden nueva: del cliente, de una garantia, de una cotizacion o de otro equipo de la misma orden
 function editarOrden(o, inicial = {}) {
-  const a = { cliente: "", telefono: "", marca: "", modelo: "", imei: "", color: "", falla: "", estadoFisico: "", accesorios: [], precio: 0, tecnico: "", garantiaDias: 30, servicio: cfg.servicios[0], ...inicial, ...(o || {}) };
+  const a = { cliente: "", telefono: "", marca: "", modelo: "", imei: "", color: "", estadoFisico: "", accesorios: [], tecnico: "", ...inicial, ...(o || {}) };
+  const deposito = entradaDinero("deposito", o ? a.deposito || "" : "");
+  const suma = h("p", { clase: "suma-trabajos" }), repetido = h("div");
+  const trabajos = zonaTrabajos(o ? trabajosOrden(o) : a.trabajos || [{ servicio: a.servicio, falla: a.falla, precio: a.precio }], (total) => { suma.textContent = "Precio total: " + moneda(total); });
+  const imeiCampo = entrada("imei", a.imei, { maxlength: 30 });
+  const revisarImei = () => {
+    const r = reincidencia({ ...resumenTrabajos(trabajos.leer()), id: o?.id, fecha: o?.fecha, imei: imeiCampo.value.replace(/\s/g, ""), garantiaDe: a.garantiaDe });
+    rellenar(repetido, r && h("p", { clase: "nota-aviso" + (r.misma ? " grave" : "") }, icono("alerta"), r.misma ? "Este equipo ya entro por la misma falla: " + folio(r.misma) + ", " + formatoDia(r.misma.fecha) + ". Merece una revision profunda."
+      : "Este equipo ya vino antes: " + r.anteriores.map((x) => folio(x) + " (" + x.servicio + ")").join(", ")));
+  };
+  imeiCampo.addEventListener("change", revisarImei);
+  let otroEquipo = false; // guardar y seguir con otro equipo del mismo cliente
+  const primera = a.grupo && buscar("ordenes", a.grupo);
   const fotos = []; // fotos nuevas, todavia sin guardar
   const vistas = h("div", { clase: "fotos" });
   const pintarFotos = () => vistas.replaceChildren(...fotos.map((f, n) => h("div", null, h("img", { src: f, alt: "Foto " + (n + 1) }), boton("Quitar", "secundario", () => { fotos.splice(n, 1); pintarFotos(); }))));
@@ -102,8 +164,8 @@ function editarOrden(o, inicial = {}) {
   const clave = o?.clave || {};
   const tecs = [...new Set([...tecnicos(), a.tecnico].filter(Boolean))];
 
-  formulario({
-    titulo: o ? "Editar orden " + folio(o) : "Recibir equipo", guardar: o ? "Guardar cambios" : "Crear orden", ancho: "media",
+  const f = formulario({
+    titulo: o ? "Editar orden " + folio(o) : primera ? "Otro equipo de la orden " + folio(primera) : "Recibir equipo", guardar: o ? "Guardar cambios" : "Crear orden", ancho: "media",
     campos: [
       seccion("Cliente", dos(campo("Nombre", cliente), campo("Telefono (WhatsApp)", telefono)),
         h("datalist", { id: "clientes-orden" }, db.clientes.map((c) => h("option", { value: c.nombre }, c.telefono)))),
@@ -111,8 +173,7 @@ function editarOrden(o, inicial = {}) {
         dos(campo("Marca", entrada("marca", a.marca, { list: "marcas", maxlength: 40 })), campo("Modelo", entrada("modelo", a.modelo, { required: true, list: "modelos-orden", maxlength: 60 }))),
         h("datalist", { id: "marcas" }, ["Apple", "Samsung", "Xiaomi", "Motorola", "Huawei", "Tecno", "Infinix", "LG", "Honor", "ZTE"].map((m) => h("option", { value: m }))),
         h("datalist", { id: "modelos-orden" }, modelos.map((m) => h("option", { value: m }))),
-        dos(campo("IMEI o serie", entrada("imei", a.imei, { maxlength: 30 }), "Marca *#06# en el telefono para verlo."), campo("Color", entrada("color", a.color, { maxlength: 30 }))),
-        campo("Falla que reporta el cliente", area("falla", a.falla, { required: true, rows: 2 })),
+        dos(campo("IMEI o serie", imeiCampo, "Marca *#06# en el telefono para verlo."), campo("Color", entrada("color", a.color, { maxlength: 30 }))), repetido,
         campo("Estado fisico al llegar", area("estadoFisico", a.estadoFisico, { rows: 2, placeholder: "Rayado, golpe en la esquina, pantalla rota..." })),
         h("div", { clase: "campo" }, h("span", null, "Accesorios que dejo"), h("div", { clase: "marcas" }, ACCESORIOS.map((x, n) => marca("acc" + n, x, a.accesorios.includes(x)))),
           entrada("accOtros", a.accesorios.filter((x) => !ACCESORIOS.includes(x)).join(", "), { placeholder: "Otros accesorios" }))),
@@ -120,18 +181,22 @@ function editarOrden(o, inicial = {}) {
       verClave && seccion("Clave del telefono", h("p", { clase: "nota" }, sesion ? "Se queda solo en este equipo: no sube a la nube ni va en los respaldos. Se borra al entregar." : "Solo la ven el tecnico y el dueño. Se borra al entregar y no va en los respaldos."),
         campo("PIN o contraseña", entrada("pin", clave.pin, { maxlength: 40 })), campoPatron(clave.patron)),
       h("details", { clase: "mas-datos" }, h("summary", null, "Pruebas al recibir (camara, microfono, carga, señal...)"), camposPruebas("rec", a.pruebasEntrada)),
-      seccion("Trabajo y precio",
-        dos(campo("Servicio", lista("servicio", [...new Set([...cfg.servicios, a.servicio])], a.servicio)), campo("Tecnico", lista("tecnico", [["", "Sin asignar"], ...tecs], a.tecnico))),
-        dos(campo("Precio al cliente", entradaDinero("precio", a.precio, { required: true }), "Precio total, con piezas. Puede quedar en 0 hasta diagnosticar."), !o && campo("Anticipo", entradaDinero("anticipo", ""))),
-        !o && campo("Forma de pago del anticipo", lista("metodo", METODOS)),
-        marca("aprobado", "El cliente aprobo el precio", a.aprobado),
-        dos(campo("Fecha prometida", entrada("fechaPrometida", a.fechaPrometida, { type: "date" })), campo("Garantia (dias)", entradaEntero("garantiaDias", a.garantiaDias)))),
+      seccion("Fallas y precio", trabajos.nodo, suma, h("p", { clase: "nota" }, "Precio con piezas. Puede quedar en 0 hasta diagnosticar."),
+        marca("urgente", "Urgente: va primero en el taller", a.urgente), marca("aprobado", "El cliente aprobo el precio", a.aprobado),
+        dos(campo("Tecnico", lista("tecnico", [["", "Sin asignar"], ...tecs], a.tecnico)), campo("Fecha prometida", entrada("fechaPrometida", a.fechaPrometida, { type: "date" })))),
+      seccion("Deposito y anticipo", dos(h("div", { clase: "campo" }, campo("Deposito que se pide", deposito, "Para cambios de pieza. Si falta, avisa antes de empezar."),
+        boton("Pedir el " + cfg.deposito + "%", "secundario", () => { deposito.value = r2((trabajos.total() * cfg.deposito) / 100); })), !o && campo("Anticipo que paga ahora", entradaDinero("anticipo", ""))),
+        !o && campo("Forma de pago del anticipo", lista("metodo", metodos()))),
       !o && seccion("Firma del cliente", firma.nodo, boton("Borrar firma", "secundario", firma.limpiar)),
     ],
+    extra: !o && !a.garantiaDe && !a.cotizacionId && boton("Guardar y agregar otro equipo", "secundario", () => { otroEquipo = true; f.form.requestSubmit(); setTimeout(() => { if (!f.form.checkValidity()) otroEquipo = false; }); }),
     async alGuardar(d) {
+      const seguir = otroEquipo;
+      otroEquipo = false;
       const imei = d.imei.replace(/\s/g, "");
       if (/^\d{14,16}$/.test(imei) && !imeiCorrecto(imei) && !(await confirmar("El IMEI " + imei + " parece mal escrito.", "Guardar igual"))) return false;
-      const precio = r2(numero(d.precio)), anticipo = r2(numero(d.anticipo));
+      const resumen = resumenTrabajos(trabajos.leer());
+      const precio = resumen.precio, anticipo = r2(numero(d.anticipo));
       if (!o && anticipo > precio) { await avisar("El anticipo no puede ser mayor que el precio."); return false; }
       const actual = o ? buscar("ordenes", o.id) : null;
       if (actual && pagadoOrden(actual) > precio) { await avisar("El cliente ya pago " + moneda(pagadoOrden(actual)) + ". El precio no puede ser menor."); return false; }
@@ -141,9 +206,9 @@ function editarOrden(o, inicial = {}) {
       if (!c) { c = { id: nuevoId(), nombre: d.cliente, telefono: d.telefono, creado: ahoraISO() }; cambios.clientes = [c]; }
       else if (!c.telefono && d.telefono) cambios.clientes = [{ ...c, telefono: d.telefono }];
       const datos = {
-        clienteId: c.id, cliente: c.nombre, telefono: d.telefono, marca: d.marca, modelo: d.modelo, imei, color: d.color, falla: d.falla, estadoFisico: d.estadoFisico,
-        accesorios: [...ACCESORIOS.filter((_, n) => d["acc" + n]), ...separarComas(d.accOtros)], servicio: d.servicio, tecnico: d.tecnico,
-        precio, aprobado: d.aprobado, fechaAprobado: d.aprobado ? a.fechaAprobado || ahoraISO() : "", fechaPrometida: d.fechaPrometida, garantiaDias: Math.round(numero(d.garantiaDias)), pruebasEntrada: leerPruebas(d, "rec"),
+        clienteId: c.id, cliente: c.nombre, telefono: d.telefono, marca: d.marca, modelo: d.modelo, imei, color: d.color, estadoFisico: d.estadoFisico, ...resumen, urgente: d.urgente, deposito: r2(numero(d.deposito)),
+        accesorios: [...ACCESORIOS.filter((_, n) => d["acc" + n]), ...separarComas(d.accOtros)], tecnico: d.tecnico,
+        aprobado: d.aprobado, fechaAprobado: d.aprobado ? a.fechaAprobado || ahoraISO() : "", fechaPrometida: d.fechaPrometida, pruebasEntrada: leerPruebas(d, "rec"),
       };
       if (d.tecnico !== a.tecnico || !o) datos.tecnicoPct = cfg.comision.instalacion;
       if (verClave) datos.clave = d.pin || d.patron ? { pin: d.pin, patron: d.patron } : null;
@@ -154,18 +219,27 @@ function editarOrden(o, inicial = {}) {
         if (actual.estado === "entregado") orden.fechaPagado = saldoOrden(orden) === 0 ? actual.fechaPagado || ahoraISO() : "";
       } else {
         const idFotos = fotos.map(() => nuevoId());
+        const antes = a.grupo && buscar("ordenes", a.grupo); // otro equipo de la misma orden: comparte el numero
+        const enGrupo = antes ? { folio: antes.folio, serie: antes.serie, grupo: antes.id, sub: Math.max(1, ...grupoOrden({ grupo: antes.id }).map((x) => x.sub || 1)) + 1 } : {};
+        if (antes && !antes.serie) delete enGrupo.serie;
         orden = conHistorial({
-          id: nuevoId(), folio: siguiente("ordenes", "folio"), ...conSerie(), fecha: ahoraISO(), estado: "recibido", piezas: [], fotos: idFotos, firma: firma.leer(), garantiaDe: a.garantiaDe || "",
+          id: nuevoId(), ...(antes ? enGrupo : { folio: siguiente("ordenes", "folio"), ...conSerie() }), fecha: ahoraISO(), estado: "recibido", piezas: [], fotos: idFotos, firma: firma.leer(), garantiaDe: a.garantiaDe || "", externos: [], ...(a.cotizacionId && { cotizacionId: a.cotizacionId }),
           pagos: anticipo > 0 ? [{ fecha: ahoraISO(), monto: anticipo, metodo: d.metodo }] : [], ...datos,
         }, "Equipo recibido" + (anticipo > 0 ? " con anticipo de " + moneda(anticipo) : ""));
         if (fotos.length) cambios.fotos = fotos.map((data, n) => ({ id: idFotos[n], data, ordenId: orden.id, momento: "Al recibir", fecha: ahoraISO() }));
         if (anticipo > 0) cambios.dinero = [anotarDinero("reparacion", anticipo, d.metodo, "Anticipo " + folio(orden) + " de " + c.nombre, { ref: orden.id })];
       }
-      await guardar({ ...cambios, ordenes: [orden] });
-      if (o) refrescar();
-      else { location.hash = "#/reparaciones/" + orden.id; verReciboOrden(orden); }
+      const primero = !actual && a.grupo ? buscar("ordenes", a.grupo) : null;
+      const cot = !actual && a.cotizacionId && buscar("cotizaciones", a.cotizacionId);
+      if (cot) cambios.cotizaciones = [{ ...cot, estado: "aceptada", ordenId: orden.id }];
+      await guardar({ ...cambios, ordenes: [orden, ...(primero && !primero.grupo ? [{ ...primero, grupo: primero.id }] : [])] });
+      if (o) return refrescar();
+      if (seguir) { refrescar(); mostrarAviso(folio(orden) + " guardada. Ahora el otro equipo."); return void setTimeout(() => editarOrden(null, { cliente: orden.cliente, telefono: orden.telefono, tecnico: orden.tecnico, grupo: orden.grupo || orden.id })); }
+      location.hash = "#/reparaciones/" + orden.id;
+      verReciboOrden(orden);
     },
   });
+  revisarImei();
 }
 
 // ----- Detalle de una orden -----
@@ -175,7 +249,7 @@ function dibujarOrden(cont, id) {
     if (!o) return rellenar(cont, h("p", { clase: "vacio" }, "Esta orden no existe."), h("a", { href: "#/reparaciones" }, "Volver a reparaciones"));
     const e = estadoOrden(o.estado);
     const cambiar = async (cambios, nota, extra = {}) => { await guardar({ ordenes: [conHistorial(buscar("ordenes", id), nota, cambios)], ...extra }); refrescar(); };
-    const anteriores = db.ordenes.filter((x) => x.id !== o.id && Date.parse(x.fecha) < Date.parse(o.fecha) && o.imei && x.imei === o.imei).sort((a, b) => Date.parse(b.fecha) - Date.parse(a.fecha));
+    const vuelve = reincidencia(o), anteriores = vuelve?.anteriores || [], hermanos = grupoOrden(o).filter((x) => x.id !== o.id), trabajos = trabajosOrden(o);
     const galeria = h("div", { clase: "fotos" });
     Promise.all((o.fotos || []).map(leerFoto)).then((fotos) => galeria.replaceChildren(...fotos.filter((f) => f?.data).map((f) =>
       h("figure", null, h("img", { src: f.data, alt: f.momento, loading: "lazy", onclick: () => verFoto(f.data, folio(o) + ": " + f.momento) }), h("figcaption", null, f.momento)))));
@@ -189,8 +263,11 @@ function dibujarOrden(cont, id) {
       h("header", { clase: "orden-cabeza borde-" + e[2] },
         h("div", null, h("small", null, folio(o) + ", recibido " + formatoFecha(o.fecha)), h("h2", null, equipoTexto(o)), h("p", null, o.cliente + (o.telefono ? ", " + o.telefono : ""))),
         pastilla(e[1], e[2])),
-      anteriores.length > 0 && h("a", { clase: "nota-aviso", href: "#/reparaciones/" + anteriores[0].id }, icono("alerta"),
-        "Este equipo ya vino antes: " + anteriores.map((x) => folio(x) + " (" + x.servicio + (x.fechaEntrega ? ", entregado " + formatoDia(x.fechaEntrega) : "") + ")").join(", ")),
+      o.urgente && abierta && h("p", { clase: "nota-aviso grave" }, icono("alerta"), "Reparacion urgente"),
+      anteriores.length > 0 && h("a", { clase: "nota-aviso" + (vuelve.misma ? " grave" : ""), href: "#/reparaciones/" + (vuelve.misma || anteriores[0]).id }, icono("alerta"),
+        vuelve.misma ? "Volvio por la misma falla. Necesita revision profunda. Antes: " : "Este equipo ya vino antes: ", anteriores.map((x) => folio(x) + " (" + x.servicio + (x.fechaEntrega ? ", entregado " + formatoDia(x.fechaEntrega) : "") + ")").join(", ")),
+      hermanos.length > 0 && h("p", { clase: "pastillas" }, "En la misma orden: ", hermanos.map((x) => h("a", { href: "#/reparaciones/" + x.id }, folio(x) + " " + equipoTexto(x) + " (" + estadoOrden(x.estado)[1].toLowerCase() + ")"))),
+      faltaDeposito(o) > 0 && h("p", { clase: "nota-aviso" }, icono("dinero"), "Falta el deposito de " + moneda(faltaDeposito(o)) + " para empezar.", boton("Registrarlo", "enlace", () => abonar({ tipo: "orden", ref: o, cliente: o.cliente, saldo: saldoOrden(o), monto: faltaDeposito(o) }))),
       abierta && h("div", { clase: "pasos", role: "group", "aria-label": "Estado" }, ESTADOS_ORDEN.slice(0, 5).map(([est, nombre, color]) =>
         h("button", { type: "button", clase: color, "aria-pressed": String(o.estado === est), onclick: () => o.estado !== est && cambiarEstado(o, est) }, nombre))),
       h("div", { clase: "acciones-vista" },
@@ -200,34 +277,37 @@ function dibujarOrden(cont, id) {
         o.telefono && boton("WhatsApp", "verde", () => avisarCliente(o), "whatsapp"),
         boton("Recibo", "secundario", () => verReciboOrden(o), "imprimir"),
         o.estado !== "cancelado" && !o.comisionPagada && boton("Editar", "secundario", () => editarOrden(o)),
+        abierta && boton(o.urgente ? "Quitar urgente" : "Marcar urgente", "secundario", () => cambiar({ urgente: !o.urgente }, o.urgente ? "Ya no es urgente" : "Marcada como urgente")),
+        abierta && boton("+ Otro equipo del cliente", "secundario", () => editarOrden(null, { cliente: o.cliente, telefono: o.telefono, tecnico: o.tecnico, grupo: o.grupo || o.id })),
+        puede("caja") && o.estado !== "cancelado" && boton("Venderle un accesorio", "secundario", () => { carrito.cliente = o.cliente; cambioCarrito(); location.hash = "#/caja"; }),
         abierta && boton("Cancelar orden", "secundario peligro", () => cancelarOrden(o)),
-        o.estado === "entregado" && boton("Volvio por garantia", "secundario", () => editarOrden(null, {
-          cliente: o.cliente, telefono: o.telefono, marca: o.marca, modelo: o.modelo, imei: o.imei, color: o.color, servicio: o.servicio, tecnico: o.tecnico, garantiaDe: o.id, precio: 0, aprobado: true }))),
+        o.estado === "entregado" && boton("Volvio por garantia", "secundario", () => reclamarGarantia(o))),
       h("div", { clase: "columnas" },
         h("section", { clase: "ficha" }, h("h3", null, "Equipo"),
-          h("div", { clase: "info" }, info("Falla", o.falla), info("Servicio", o.servicio), info("Tecnico", o.tecnico || "Sin asignar"), info("IMEI", o.imei), info("Color", o.color), info("Estado fisico", o.estadoFisico),
+          h("div", { clase: "info" }, trabajos.map((t, n) => info(trabajos.length > 1 ? "Falla " + (n + 1) : "Falla", [t.falla, t.servicio, trabajos.length > 1 && moneda(t.precio)].filter(Boolean).join(". "))), info("Tecnico", o.tecnico || "Sin asignar"), info("IMEI", o.imei), info("Color", o.color), info("Estado fisico", o.estadoFisico),
             info("Accesorios", (o.accesorios || []).join(", ") || "Ninguno"), info("Prometido", o.fechaPrometida && formatoDia(o.fechaPrometida)),
-            info("Entregado", o.fechaEntrega && formatoFecha(o.fechaEntrega)), info("Garantia", o.fechaEntrega && o.garantiaDias ? "hasta " + formatoDia(sumarDias(o.fechaEntrega, o.garantiaDias)) : o.garantiaDias && o.garantiaDias + " dias"),
+            info("Entregado", o.fechaEntrega && formatoFecha(o.fechaEntrega)), garantiasOrden(o).map((g) => info("Garantia" + (trabajos.length > 1 ? ", " + g.t.servicio : ""), g.hasta ? "hasta " + formatoDia(g.hasta) : g.t.garantiaDias + " dias desde la entrega")),
             o.garantiaDe && buscar("ordenes", o.garantiaDe) && h("p", null, h("span", null, "Garantia de"), h("a", { href: "#/reparaciones/" + o.garantiaDe }, folio(buscar("ordenes", o.garantiaDe)))),
             !clave && o.conClave && enTaller(o) && puede("clave") && h("p", null, h("span", null, "Clave"), h("b", null, "Esta en el equipo donde se anoto")),
             clave && puede("clave") && h("p", null, h("span", null, "Clave"), claveVista, boton("Ver", "enlace", (ev) => { claveVista.textContent = clave; ev.currentTarget.remove(); })))),
         h("section", { clase: "ficha" }, h("h3", null, "Precio y pagos"),
-          h("div", { clase: "cuentas" }, h("p", null, "Precio al cliente", h("b", null, moneda(o.precio))),
+          h("div", { clase: "cuentas" }, trabajos.length > 1 && trabajos.map((t) => h("p", null, t.servicio, h("b", null, moneda(t.precio)))), h("p", null, "Precio al cliente", h("b", null, moneda(o.precio))),
             o.pagos.map((p) => h("p", null, "Pago " + formatoDia(p.fecha) + " (" + nombreMetodo(p.metodo) + ")", h("b", null, moneda(p.monto)))),
             h("p", { clase: "fuerte" }, "Saldo", h("b", null, moneda(saldoOrden(o)))),
-            puede("costos") && h("p", null, "Costo de piezas", h("b", null, moneda(costoPiezas(o)))), puede("costos") && h("p", null, "Ganancia", h("b", null, moneda(gananciaOrden(o)))),
+            puede("costos") && h("p", null, costoExternos(o) ? "Costo de piezas y otro taller" : "Costo de piezas", h("b", null, moneda(costoPiezas(o)))), puede("costos") && h("p", null, "Ganancia", h("b", null, moneda(gananciaOrden(o)))),
             puede("comisiones") && o.tecnico && o.tecnicoPct > 0 && h("p", null, "Comision del tecnico (" + o.tecnicoPct + "%)", h("b", null, moneda(comisionOrden(o))))),
           h("p", null, o.aprobado ? pastilla("Precio aprobado por el cliente", "verde") : pastilla("Falta que el cliente apruebe el precio", "ambar"),
             !o.aprobado && abierta && boton("Marcar aprobado", "enlace", () => cambiar({ aprobado: true, fechaAprobado: ahoraISO() }, "Precio de " + moneda(o.precio) + " aprobado por el cliente")))),
         h("section", { clase: "ficha" }, h("h3", null, "Piezas usadas"),
           o.piezas.length === 0 && h("p", { clase: "nota" }, "Al agregar una pieza se descuenta sola del inventario."),
-          o.piezas.map((p, n) => h("div", { clase: "renglon" }, h("span", null, p.cantidad + " x " + p.nombre, puede("costos") && h("small", null, "Costo " + moneda(p.costo))),
+          o.piezas.map((p, n) => h("div", { clase: "renglon" }, h("span", null, p.cantidad + " x " + p.nombre, puede("costos") && h("small", null, "Costo " + moneda(p.costo)),
+              p.lote?.hasta && h("small", null, "Garantia de " + p.lote.proveedor + ": " + formatoDia(p.lote.desde) + " al " + formatoDia(p.lote.hasta) + (Date.parse(p.lote.hasta) < Date.now() ? " (vencida)" : ""))),
             abierta && boton("Devolver", "secundario", () => quitarPieza(o, n)))),
-          abierta && boton("+ Usar pieza del inventario", "secundario", () => usarPieza(o))),
-        h("section", { clase: "ficha" }, h("h3", null, "Pruebas"), verPruebas("Al recibir", o.pruebasEntrada), verPruebas("Al entregar", o.pruebasSalida),
-          abierta && boton("Hacer pruebas de salida", "secundario", () => formulario({
-            titulo: "Pruebas al entregar", campos: [camposPruebas("sal", o.pruebasSalida)], async alGuardar(d) { await cambiar({ pruebasSalida: leerPruebas(d, "sal") }, "Pruebas de salida hechas"); },
-          }))),
+          db.compras.filter((c) => c.ordenId === o.id && c.estado === "pendiente").map((c) => h("p", null, pastilla("Pedido especial " + numeroCompra(c) + " en camino", "ambar"))),
+          abierta && h("div", { clase: "acciones" }, boton("+ Usar pieza del inventario", "secundario", () => usarPieza(o)), boton("+ De un equipo donante", "secundario", () => usarDonante(o)), puede("compras") && boton("Pedir pieza especial", "secundario", () => pedidoEspecial(o)))),
+        zonaDiagnostico(o), zonaExternos(o),
+        h("section", { clase: "ficha" }, h("h3", null, "Pruebas"), verPruebas("Al recibir", o.pruebasEntrada), o.pruebasSalida && Object.keys(o.pruebasSalida).length > 0 && verPruebas("Al entregar", o.pruebasSalida),
+          verPruebas("Control de calidad" + (o.calidad?.usuario ? " (" + o.calidad.usuario + ")" : ""), o.calidad?.pruebas), abierta && boton(calidadCompleta(o) ? "Repetir control de calidad" : "Hacer control de calidad", "secundario", () => hacerCalidad(o))),
         h("section", { clase: "ficha" }, h("h3", null, "Fotos"), galeria, o.estado !== "cancelado" && botonesFoto(async (archivo) => {
           const actual = buscar("ordenes", id);
           const f = { id: nuevoId(), data: await reducirImagen(archivo, 1000, 0.7), ordenId: id, momento: actual.estado === "recibido" ? "Al recibir" : estadoOrden(actual.estado)[1], fecha: ahoraISO() };
@@ -259,6 +339,7 @@ async function cambiarEstado(o, estado) {
     if (pieza) nota += " (" + pieza + ")";
     o = { ...buscar("ordenes", o.id), piezaEsperada: pieza };
   }
+  if (estado === "reparando" && faltaDeposito(o) > 0 && !(await confirmar("Falta el deposito de " + moneda(faltaDeposito(o)) + ".", "Empezar sin deposito"))) return;
   if (estado === "reparando" && !o.aprobado && !(await confirmar("El cliente todavia no ha aprobado el precio.", "Reparar igual"))) return;
   const nueva = conHistorial(o, nota, { estado, fechaListo: estado === "listo" ? ahoraISO() : "" });
   await guardar({ ordenes: [nueva] });
@@ -266,17 +347,18 @@ async function cambiarEstado(o, estado) {
   if (estado === "listo" && o.telefono && (await confirmar("Avisar a " + o.cliente + " por WhatsApp que su equipo esta listo?", "Avisar"))) avisarCliente(nueva, "listo");
 }
 
-async function usarPieza(o) {
-  const a = await elegirArticulo({ titulo: "Pieza o producto a usar", inventario: "piezas", filtro: (x) => x.cantidad > 0 && !x.porImei });
+// Tambien la llama una compra especial al llegar, con la pieza ya elegida
+async function usarPieza(o, pieza, cuantas) {
+  const a = pieza || await elegirArticulo({ titulo: "Pieza o producto a usar", inventario: "piezas", filtro: (x) => x.cantidad > 0 && !x.porImei });
   if (!a) return;
-  const cantidad = a.cantidad === 1 ? 1 : Math.round(numero(await pedir("Cantidad", "Cuantas " + nombreCompleto(a) + "? (hay " + a.cantidad + ")", 1, { type: "number", min: 1, max: a.cantidad })));
+  const cantidad = cuantas || (a.cantidad === 1) ? cuantas || 1 : Math.round(numero(await pedir("Cantidad", "Cuantas " + nombreCompleto(a) + "? (hay " + a.cantidad + ")", 1, { type: "number", min: 1, max: a.cantidad })));
   if (!(cantidad > 0)) return;
   if (cantidad > buscar("articulos", a.id).cantidad) return avisar("No hay tantas en el inventario.");
   const actual = buscar("ordenes", o.id);
   const m = moverStock([{ id: a.id, cantidad: -cantidad }], "Usada en " + folio(o));
   await guardar({
     articulos: m.articulos, movimientos: m.movimientos,
-    ordenes: [conHistorial(actual, "Pieza usada: " + cantidad + " x " + nombreCompleto(a), { piezas: [...actual.piezas, { id: a.id, nombre: nombreCompleto(a), cantidad, costo: a.costo }] })],
+    ordenes: [conHistorial(actual, "Pieza usada: " + cantidad + " x " + nombreCompleto(a), { piezas: [...actual.piezas, { id: a.id, nombre: nombreCompleto(a), cantidad, costo: a.costo, ...(a.lote && { lote: a.lote }) }] })],
   });
   refrescar();
 }
@@ -286,6 +368,7 @@ async function quitarPieza(o, n) {
   const p = actual.piezas[n];
   const como = await preguntar("Quitar " + p.nombre, h("p", { clase: "texto" }, "La pieza esta buena?"), [["Si, vuelve al inventario", "", "buena"], ["No, se daño (sigue contando su costo)", "secundario", "mala"], ["Cancelar", "secundario", null]]);
   if (!como) return;
+  if (p.donanteId) return quitarDeDonante(actual, n, como === "buena");
   if (como === "mala") return avisar("La pieza queda en la orden, porque su costo es parte de esta reparacion. Si necesitas otra, agregala.");
   const m = moverStock([{ id: p.id, nombre: p.nombre, cantidad: p.cantidad }], "Devuelta de " + folio(o));
   await guardar({ articulos: m.articulos, movimientos: m.movimientos, ordenes: [conHistorial(actual, "Pieza devuelta al inventario: " + p.cantidad + " x " + p.nombre, { piezas: actual.piezas.filter((_, i) => i !== n) })] });
@@ -293,34 +376,62 @@ async function quitarPieza(o, n) {
   if (m.faltantes.length) avisar("Ese articulo ya no existe en el inventario: se quito de la orden, pero no se pudo devolver el stock.");
 }
 
-function entregarOrden(o) {
+async function entregarOrden(o) {
   o = buscar("ordenes", o.id);
+  if (enOtroTaller(o)) return avisar("Este equipo todavia esta en otro taller. Marca que volvio antes de entregarlo.");
+  if (cfg.calidadObligatoria && !calidadCompleta(o)) {
+    const que = await preguntar("Falta el control de calidad", h("p", { clase: "texto" }, "Antes de entregar hay que hacer estas pruebas: " + pruebasCalidad(o).join(", ") + "."),
+      [["Hacer las pruebas", "", "hacer"], ...(puede("ajustes") ? [["Entregar sin probar", "secundario", "saltar"]] : []), ["Cancelar", "secundario", null]]);
+    if (que === "hacer") return hacerCalidad(o, () => entregarOrden(o));
+    if (que !== "saltar") return;
+  }
+  const malas = Object.entries(o.calidad?.pruebas || {}).filter(([, v]) => v === "mal").map(([p]) => p);
+  if (malas.length && !(await confirmar("En el control de calidad fallo: " + malas.join(", ") + ".", "Entregar igual"))) return;
   const saldo = saldoOrden(o);
   const firma = cuadroFirma();
+  const metodo = lista("metodo", metodos()), monto = saldo > 0 && entradaDinero("monto", saldo, { required: true, max: saldo });
+  const aPagar = () => r2((monto ? numero(monto.value) : 0) + accesorios.total());
+  const cobro = h("p", { clase: "suma-trabajos" }), pago = h("div", { clase: "campo" });
+  const cambio = zonaDevuelta(aPagar, () => metodo.value);
+  const calcular = () => { pago.hidden = aPagar() <= 0; cobro.textContent = "Cobrar ahora: " + moneda(aPagar()); cambio.calcular(); };
+  const accesorios = zonaArticulos({ titulo: "Accesorio que se lleva", texto: "+ Agregar accesorio", inventario: "telefonos", filtro: (a) => a.inventario === "telefonos", alCambiar: () => { if (pago.isConnected) calcular(); } });
+  const vende = puede("caja") && vendedores().length > 0 && !vendedores().includes(usuarioNombre());
+  agregar(pago, cobro, dos(campo("Forma de pago", metodo), campo("Paga con", cambio.recibido)), cambio.billetes, cambio.devuelta);
+  metodo.addEventListener("change", calcular);
+  if (monto) monto.addEventListener("input", calcular);
   formulario({
     titulo: "Entregar " + folio(o), guardar: "Entregar equipo", ancho: "media",
     campos: [
       h("div", { clase: "cuentas" }, h("p", null, "Precio", h("b", null, moneda(o.precio))), h("p", null, "Ya pago", h("b", null, moneda(pagadoOrden(o)))), h("p", { clase: "fuerte" }, "Falta por cobrar", h("b", null, moneda(saldo)))),
       o.precio === 0 && !o.garantiaDe && h("p", { clase: "nota-aviso" }, "Esta orden tiene precio $0.00. Si vas a cobrar, cierra y ponle el precio en Editar."),
-      saldo > 0 && dos(campo("Paga ahora", entradaDinero("monto", saldo, { required: true, max: saldo }), "Si paga menos, el resto queda en Pagos pendientes."), campo("Forma de pago", lista("metodo", METODOS))),
+      monto && campo("Paga ahora de la reparacion", monto, "Si paga menos, el resto queda en Pagos pendientes."),
+      puede("caja") && seccion("Accesorios que se lleva", h("p", { clase: "nota" }, "Se cobran aparte, en su propia factura, y salen del inventario."), accesorios.nodo, vende && campo("Vendedor", lista("vendedor", [["", "Sin vendedor"], ...vendedores()], ""))), pago,
       (o.accesorios || []).length > 0 && marca("accesorios", "Accesorios devueltos: " + o.accesorios.join(", "), false, { required: true }),
-      h("details", { clase: "mas-datos" }, h("summary", null, "Pruebas al entregar"), camposPruebas("sal", o.pruebasSalida)),
       seccion("Firma de quien retira", firma.nodo, boton("Borrar firma", "secundario", firma.limpiar)),
     ],
     async alGuardar(d) {
       const monto = saldo > 0 ? r2(numero(d.monto)) : 0;
+      if (accesorios.lineas.length && cfg.exigirCaja && !turnoAbierto()) { await avisar("Abre la caja antes de vender los accesorios."); return false; }
       const fecha = ahoraISO();
       const nueva = conHistorial(buscar("ordenes", o.id), "Equipo entregado" + (monto > 0 ? ", pago " + moneda(monto) : "") + (saldo - monto > 0 ? ", queda debiendo " + moneda(r2(saldo - monto)) : ""), {
-        estado: "entregado", fechaEntrega: fecha, pruebasSalida: leerPruebas(d, "sal"), firmaEntrega: firma.leer(), clave: null, // la clave se borra al entregar
+        estado: "entregado", fechaEntrega: fecha, garantiaCubre: cfg.recibo.cubre, ...(cfg.puntos.activo && o.clienteId && { puntosCada: cfg.puntos.porCada }), firmaEntrega: firma.leer(), clave: null, // la clave se borra al entregar
         pagos: monto > 0 ? [...o.pagos, { fecha, monto, metodo: d.metodo }] : o.pagos,
       });
       if (nueva.tecnico && !nueva.tecnicoPct) nueva.tecnicoPct = cfg.comision.instalacion; // recibida cuando los tecnicos tenian 0%
       if (saldoOrden(nueva) === 0) nueva.fechaPagado = fecha;
-      await guardar({ ordenes: [nueva], dinero: monto > 0 ? [anotarDinero("reparacion", monto, d.metodo, "Pago " + folio(o) + " de " + o.cliente, { ref: o.id })] : [] });
+      const cambios = { ordenes: [nueva], dinero: monto > 0 ? [anotarDinero("reparacion", monto, d.metodo, "Pago " + folio(o) + " de " + o.cliente, { ref: o.id })] : [] };
+      let venta = null;
+      if (accesorios.lineas.length) { // una venta normal, unida a la orden: su dinero y su comision son de las ventas, no del taller
+        const r = armarVenta({ lineas: accesorios.lineas, cliente: o.cliente, vendedor: vendedores().includes(usuarioNombre()) ? usuarioNombre() : d.vendedor || "", metodo: d.metodo, extra: { ordenId: o.id } });
+        venta = r.venta;
+        Object.assign(cambios, { articulos: r.cambios.articulos, movimientos: r.cambios.movimientos, ventas: [venta], dinero: [...cambios.dinero, ...r.cambios.dinero] });
+      }
+      await guardar(cambios);
       refrescar();
-      verReciboOrden(nueva);
+      verReciboOrden(nueva, cambio.valor() > r2(monto + (venta?.total || 0)) ? r2(cambio.valor() - monto - (venta?.total || 0)) : 0);
     },
   });
+  calcular();
 }
 
 function cancelarOrden(o) {
@@ -331,14 +442,14 @@ function cancelarOrden(o) {
     campos: [
       campo("Motivo", entrada("motivo", "", { required: true, placeholder: "No tiene arreglo, el cliente no quiso..." })),
       o.piezas.length > 0 && marca("piezas", "Devolver al inventario las piezas usadas", true),
-      pagado > 0 && dos(campo("Dinero que se devuelve", entradaDinero("devolver", pagado, { required: true, max: pagado }), "Pago " + moneda(pagado) + ". Lo que no devuelvas queda como cobro de diagnostico."), campo("Devolver en", lista("metodo", METODOS))),
+      pagado > 0 && dos(campo("Dinero que se devuelve", entradaDinero("devolver", pagado, { required: true, max: pagado }), "Pago " + moneda(pagado) + ". Lo que no devuelvas queda como cobro de diagnostico."), campo("Devolver en", lista("metodo", metodos()))),
     ],
     async alGuardar(d) {
       const devolver = pagado > 0 ? r2(numero(d.devolver)) : 0;
-      const m = moverStock(d.piezas ? o.piezas.map((p) => ({ id: p.id, nombre: p.nombre, cantidad: p.cantidad })) : [], "Cancelada " + folio(o));
+      const m = moverStock(d.piezas ? o.piezas.filter((p) => !p.donanteId).map((p) => ({ id: p.id, nombre: p.nombre, cantidad: p.cantidad })) : [], "Cancelada " + folio(o));
       const fecha = ahoraISO();
       await guardar({
-        articulos: m.articulos, movimientos: m.movimientos,
+        articulos: m.articulos, movimientos: m.movimientos, donantes: d.piezas ? devolverADonantes(o.piezas) : [],
         ordenes: [conHistorial(o, "Orden cancelada: " + d.motivo + (devolver > 0 ? ". Se devolvieron " + moneda(devolver) : ""), {
           estado: "cancelado", fechaEntrega: fecha, clave: null, piezas: d.piezas ? [] : o.piezas, precio: r2(pagado - devolver), pagos: devolver > 0 ? [...o.pagos, { fecha, monto: -devolver, metodo: d.metodo }] : o.pagos,
         })],
@@ -349,17 +460,29 @@ function cancelarOrden(o) {
   });
 }
 
-function verReciboOrden(o) {
+// Si el cliente dejo varios equipos en la misma orden, el recibo de entrada los trae todos
+function verReciboOrden(o, devuelta = 0) {
   const entregado = o.estado === "entregado";
+  const varios = entregado ? [o] : grupoOrden(o).filter((x) => x.estado !== "entregado" && (x.id === o.id || x.estado !== "cancelado"));
+  const venta = entregado && db.ventas.find((v) => v.ordenId === o.id && !v.anulada);
+  const trabajos = trabajosOrden(o);
+  const precio = sumar(varios, (x) => x.precio), pagado = sumar(varios, pagadoOrden), saldo = sumar(varios, saldoOrden);
+  const equipo = (x) => equipoTexto(x) + (x.color ? ", " + x.color : "") + (x.imei ? ". IMEI " + x.imei : "");
+  const garantias = garantiasOrden(o);
   const hoja = hojaRecibo({
-    titulo: (entregado ? "Entrega " : "Orden ") + folio(o), fecha: entregado ? o.fechaEntrega : o.fecha, anulada: false,
-    datos: [["Cliente", o.cliente + (o.telefono ? ", " + o.telefono : "")], ["Equipo", equipoTexto(o) + (o.color ? ", " + o.color : "")], o.imei && ["IMEI", o.imei], ["Falla", o.falla], ["Servicio", o.servicio],
-      o.estadoFisico && ["Estado fisico", o.estadoFisico], ["Accesorios", (o.accesorios || []).join(", ") || "Ninguno"], !entregado && o.fechaPrometida && ["Fecha prometida", formatoDia(o.fechaPrometida)],
-      o.garantiaDias > 0 && ["Garantia", entregado ? "hasta " + formatoDia(sumarDias(o.fechaEntrega, o.garantiaDias)) : o.garantiaDias + " dias desde la entrega"]],
-    cuentas: [o.precio > 0 ? "Precio: " + moneda(o.precio) : "Precio: por definir segun diagnostico", pagadoOrden(o) > 0 && "Pagado: " + moneda(pagadoOrden(o))].filter((t) => !(entregado && o.precio === 0 && t && t.startsWith("Precio: por"))),
-    total: "Saldo: " + moneda(saldoOrden(o)),
-    notas: [cfg.recibo.garantiaReparacion, !entregado && cfg.retiro.limite > 0 && "Los equipos listos deben retirarse en un plazo de " + cfg.retiro.limite + " dias."], firma: entregado ? o.firmaEntrega : o.firma,
+    titulo: (entregado ? "Entrega " : "Orden ") + folio(varios.length > 1 ? grupoOrden(o)[0] : o), fecha: entregado ? o.fechaEntrega : o.fecha, anulada: false,
+    datos: [["Cliente", o.cliente + (o.telefono ? ", " + o.telefono : "")],
+      ...(varios.length > 1 ? varios.map((x) => [folio(x), equipo(x) + ". " + x.falla + (x.precio > 0 ? ". " + moneda(x.precio) : "") + ((x.accesorios || []).length ? ". Dejo: " + x.accesorios.join(", ") : "")])
+        : [["Equipo", equipo(o)], trabajos.length === 1 && ["Falla", o.falla], trabajos.length === 1 && ["Servicio", o.servicio], o.estadoFisico && ["Estado fisico", o.estadoFisico], ["Accesorios", (o.accesorios || []).join(", ") || "Ninguno"]]),
+      !entregado && o.fechaPrometida && ["Fecha prometida", formatoDia(o.fechaPrometida)],
+      ...(varios.length > 1 ? [] : garantias.map((g) => ["Garantia" + (trabajos.length > 1 ? " de " + g.t.servicio : ""), g.hasta ? "hasta " + formatoDia(g.hasta) : g.t.garantiaDias + " dias desde la entrega"]))],
+    filas: varios.length === 1 && (trabajos.length > 1 || venta) ? [...trabajos.map((t) => ["1", [t.servicio, t.falla].filter(Boolean).join(": "), moneda(t.precio), moneda(t.precio)]), ...(venta ? venta.items.map((i) => [String(i.cantidad), i.nombre, moneda(i.precio), moneda(r2(i.precio * i.cantidad))]) : [])] : null,
+    cuentas: [precio > 0 ? (varios.length > 1 ? "Precio total: " : "Precio: ") + moneda(precio) : !entregado && "Precio: por definir segun diagnostico", !entregado && faltaDeposito(o) > 0 && "Deposito para empezar: " + moneda(faltaDeposito(o)), pagado > 0 && "Pagado: " + moneda(pagado),
+      venta && "Accesorios (factura " + numeroFactura(venta) + "): " + moneda(venta.total) + ", pagados", devuelta > 0 && "Devuelta: " + moneda(devuelta)],
+    total: "Saldo: " + moneda(saldo),
+    notas: [garantias.length > 0 && (o.garantiaCubre || cfg.recibo.cubre), cfg.recibo.garantiaReparacion, !entregado && cfg.retiro.limite > 0 && "Los equipos listos deben retirarse en un plazo de " + cfg.retiro.limite + " dias.",
+      entregado && puntosGanados(o) > 0 && "Puntos ganados: " + puntosGanados(o) + ". Tiene " + puntosDe(o.clienteId) + "."], firma: entregado ? o.firmaEntrega : o.firma,
   });
-  const texto = [cfg.negocio.nombre + ". Orden " + folio(o), "Equipo: " + equipoTexto(o), "Falla: " + o.falla, "Estado: " + estadoOrden(o.estado)[1], o.precio > 0 && "Precio: " + moneda(o.precio), "Saldo: " + moneda(saldoOrden(o))].filter(Boolean).join("\n");
-  verRecibo("Recibo", hoja, o.telefono, texto);
+  const texto = [cfg.negocio.nombre + ". Orden " + folio(varios.length > 1 ? grupoOrden(o)[0] : o), ...varios.flatMap((x) => ["Equipo: " + equipoTexto(x), "Falla: " + x.falla, "Estado: " + estadoOrden(x.estado)[1]]), precio > 0 && "Precio: " + moneda(precio), "Saldo: " + moneda(saldo)].filter(Boolean).join("\n");
+  verRecibo("Recibo", hoja, o.telefono, texto, null, devuelta > 0 && h("div", { clase: "resultado-grande" }, h("span", null, "Devuelta"), h("strong", null, moneda(devuelta))));
 }

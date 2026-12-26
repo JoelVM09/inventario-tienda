@@ -20,6 +20,23 @@ function calcularReporte(periodo) {
   r.costo = r2(r.ingresos - sumar(r.sinCosto, netoVenta) - r.bruta);
   r.real = r2(r.bruta - r.totalGastos - r.comisiones);
 
+  // Lo mismo, separado: lo que deja la tienda y lo que deja el taller. Una pieza instalada desde la caja es del taller.
+  const nueva = () => ({ ingresos: 0, bruta: 0, comisiones: 0, gastos: 0, neta: 0 });
+  r.areas = { ventas: nueva(), reparaciones: nueva(), general: nueva() };
+  const mas = (area, campo, n) => { r.areas[area][campo] = r2(r.areas[area][campo] + n); };
+  for (const v of ventas) {
+    const conCosto = gananciaDeVenta(v) !== null;
+    for (const i of v.items) {
+      const area = areaItem(v, i), vendido = r2(i.precio * (i.cantidad - (i.devueltas || 0)));
+      mas(area, "ingresos", vendido);
+      if (conCosto) mas(area, "bruta", r2(vendido - costoItem(i)));
+      mas(area, "comisiones", comisionItem(v, i)?.comision || 0);
+    }
+  }
+  for (const o of ordenes) { mas("reparaciones", "ingresos", o.precio); mas("reparaciones", "bruta", gananciaOrden(o)); if (o.estado === "entregado") mas("reparaciones", "comisiones", comisionOrden(o)); }
+  for (const g of gastos) for (const [area, n] of Object.entries(areasDinero(g))) mas(area, "gastos", -n);
+  for (const a of Object.values(r.areas)) a.neta = r2(a.bruta - a.comisiones - a.gastos);
+
   // Agrupa sumando: agrupar(lista, clave, { campo: funcion })
   const agrupar = (lista, clave, campos) => {
     const m = new Map();
@@ -36,7 +53,9 @@ function calcularReporte(periodo) {
   const camposItem = { unidades: quedan, monto: (i) => i.precio * quedan(i), ganancia: (i) => (typeof i.costo === "number" ? i.precio * quedan(i) - costoItem(i) : 0) };
   r.productos = agrupar(items, (i) => i.nombre, camposItem).filter((p) => p.unidades > 0).sort((a, b) => b.unidades - a.unidades || b.monto - a.monto);
   r.categorias = agrupar(items, (i) => i.categoria || buscar("articulos", i.id)?.categoria, camposItem).filter((c) => c.unidades > 0).sort((a, b) => b.monto - a.monto);
-  r.servicios = agrupar(ordenes.filter((o) => o.estado === "entregado"), (o) => o.servicio, { cantidad: () => 1, monto: (o) => o.precio, ganancia: gananciaOrden }).sort((a, b) => b.ganancia - a.ganancia);
+  // una orden con varias fallas cuenta en cada servicio, y su ganancia se reparte segun el precio de cada una
+  const hechos = ordenes.filter((o) => o.estado === "entregado").flatMap((o) => { const t = trabajosOrden(o); return t.map((x) => ({ servicio: x.servicio, precio: x.precio, ganancia: (gananciaOrden(o) * (o.precio ? x.precio / o.precio : 1 / t.length)) })); });
+  r.servicios = agrupar(hechos, (x) => x.servicio, { cantidad: () => 1, monto: (x) => x.precio, ganancia: (x) => x.ganancia }).sort((a, b) => b.ganancia - a.ganancia);
   r.vendedores = agrupar(ventas, (v) => v.vendedor || "Sin vendedor", { cantidad: () => 1, monto: netoVenta, ganancia: gananciaDeVenta, comision: (v) => sumar(v.items, (i) => (i.tecnico ? 0 : comisionItem(v, i)?.comision)) }).sort((a, b) => b.monto - a.monto);
   // Trabajo del taller: reparaciones entregadas y piezas instaladas desde la caja
   const trabajos = [...ordenes.filter((o) => o.estado === "entregado").map((o) => ({ tecnico: o.tecnico, cantidad: 1, monto: o.precio, ganancia: gananciaOrden(o), comision: comisionOrden(o) })),
@@ -80,6 +99,14 @@ function barras(titulo, filas, valor, texto, vacio = "Sin datos en este periodo.
     filas.length > cuantas && h("small", null, "Y " + (filas.length - cuantas) + " mas en el Excel."));
 }
 
+// Ganancia neta de cada area, una al lado de la otra
+function gananciaPorArea(r) {
+  const columna = (titulo, a) => h("section", { clase: "ficha" }, h("h3", null, titulo), h("div", { clase: "resultado-grande" }, h("span", null, "Ganancia neta"), h("strong", { clase: a.neta < 0 ? "malo" : "" }, moneda(a.neta))),
+    h("div", { clase: "cuentas" }, h("p", null, "Ingresos", h("b", null, moneda(a.ingresos))), h("p", null, "Ganancia bruta", h("b", null, moneda(a.bruta))), h("p", null, "Comisiones", h("b", null, moneda(-a.comisiones))), h("p", null, "Gastos propios", h("b", null, moneda(-a.gastos)))));
+  return [h("div", { clase: "columnas" }, columna("Ventas de accesorios y telefonos", r.areas.ventas), columna("Reparaciones y piezas", r.areas.reparaciones)),
+    r.areas.general.gastos !== 0 && h("p", { clase: "nota" }, "Gastos generales, que no son de una sola parte: " + moneda(r.areas.general.gastos) + ". Ganancia real = " + moneda(r.areas.ventas.neta) + " + " + moneda(r.areas.reparaciones.neta) + " - " + moneda(r.areas.general.gastos) + ".")];
+}
+
 const periodoReporte = { tipo: "mes" };
 VISTAS.reportes = {
   titulo: "Reportes", ico: "reportes", permiso: "reportes",
@@ -95,6 +122,7 @@ VISTAS.reportes = {
           h("div", { clase: "cuentas" }, h("p", null, "Ventas (" + r.ventas.length + ")", h("b", null, moneda(r.ingresoVentas))), h("p", null, "Reparaciones entregadas (" + r.ordenes.filter((o) => o.estado === "entregado").length + ")", h("b", null, moneda(r.ingresoOrdenes))),
             h("p", null, "Costo de mercancia y piezas", h("b", null, moneda(-r.costo))), h("p", { clase: "fuerte" }, "Ganancia bruta", h("b", null, moneda(r.bruta))),
             h("p", null, "Gastos", h("b", null, moneda(-r.totalGastos))), h("p", null, "Comisiones", h("b", null, moneda(-r.comisiones))), h("p", { clase: "fuerte" }, "Ganancia real", h("b", null, moneda(r.real))))),
+        gananciaPorArea(r),
         r.sinCosto.length > 0 && h("p", { clase: "nota-aviso" }, icono("alerta"), plural(r.sinCosto.length, "venta no tiene", "ventas no tienen") + " precio de compra guardado: suman en ingresos, pero no en la ganancia."),
         graficaDias(r.serie, "Ingresos por " + (r.serie.length && !/\d+ /.test(r.serie[0].nombre) ? "mes" : "dia")),
         h("div", { clase: "columnas" },
@@ -114,9 +142,10 @@ function excelReporte(r) {
   const tabla = (nombre, titulos, filas) => ({ nombre, filas: [titulos, ...filas] });
   descargarExcel([
     tabla("Resumen", ["Concepto", "Monto"], [["Ventas", r.ingresoVentas], ["Reparaciones", r.ingresoOrdenes], ["Ingresos", r.ingresos], ["Costo de mercancia y piezas", r.costo], ["Ganancia bruta", r.bruta], ["Gastos", r.totalGastos], ["Comisiones", r.comisiones], ["Ganancia real", r.real]]),
+    tabla("Ganancia por area", ["Area", "Ingresos", "Ganancia bruta", "Comisiones", "Gastos", "Ganancia neta"], Object.entries(r.areas).map(([id, a]) => [AREAS[id], a.ingresos, a.bruta, a.comisiones, a.gastos, a.neta])),
     tabla("Ingresos por fecha", ["Fecha", "Ingresos"], r.serie.map((s) => [s.nombre, s.monto])),
     tabla("Ventas", ["Fecha", "Factura", "Cliente", "Vendedor", "Pago", "Articulos", "Total", "Ganancia", "Comision", "Debe"], r.ventas.map((v) => [formatoFecha(v.fecha), v.numero ? numeroFactura(v) : "", v.cliente, v.vendedor, nombreMetodo(v.metodo), v.items.map((i) => i.cantidad + " x " + i.nombre).join(", "), netoVenta(v), gananciaDeVenta(v) ?? "Sin costo", comisionVenta(v), saldoVenta(v)])),
-    tabla("Reparaciones", ["Entregada", "Orden", "Cliente", "Equipo", "Servicio", "Tecnico", "Estado", "Precio", "Costo de piezas", "Ganancia", "Comision", "Debe"], r.ordenes.map((o) => [formatoFecha(o.fechaEntrega), folio(o), o.cliente, equipoTexto(o), o.servicio, o.tecnico, estadoOrden(o.estado)[1], o.precio, costoPiezas(o), gananciaOrden(o), comisionOrden(o), saldoOrden(o)])),
+    tabla("Reparaciones", ["Entregada", "Orden", "Cliente", "Equipo", "Servicio", "Tecnico", "Estado", "Precio", "Costo de piezas y otros talleres", "Ganancia", "Comision", "Debe"], r.ordenes.map((o) => [formatoFecha(o.fechaEntrega), folio(o), o.cliente, equipoTexto(o), o.servicio, o.tecnico, estadoOrden(o.estado)[1], o.precio, costoPiezas(o), gananciaOrden(o), comisionOrden(o), saldoOrden(o)])),
     tabla("Productos", ["Producto", "Unidades", "Vendido", "Ganancia"], r.productos.map((p) => [p.nombre, p.unidades, p.monto, p.ganancia])),
     tabla("Servicios", ["Servicio", "Cantidad", "Ingresos", "Ganancia"], r.servicios.map((p) => [p.nombre, p.cantidad, p.monto, p.ganancia])),
     tabla("Equipo", ["Nombre", "Trabajo", "Cantidad", "Monto", "Ganancia", "Comision"], [...r.vendedores.map((p) => [p.nombre, "Ventas", p.cantidad, p.monto, p.ganancia, p.comision]), ...r.tecnicos.map((p) => [p.nombre, "Reparaciones e instalaciones", p.cantidad, p.monto, p.ganancia, p.comision])]),

@@ -15,7 +15,7 @@ App de **inventario, caja y reparaciones** para UNA tienda de celulares. HTML, C
 
 ## Como esta organizado
 
-Los archivos de `js/` se cargan en orden (1 a 14) como scripts normales, no modulos, para que `index.html` abra tambien con doble clic. Comparten el mismo espacio de nombres: no repetir nombres globales.
+Los archivos de `js/` se cargan en orden (ver `index.html`; `13-app.js` va al final) como scripts normales, no modulos, para que `index.html` abra tambien con doble clic. Comparten el mismo espacio de nombres: no repetir nombres globales.
 
 - Cada pantalla se registra en `VISTAS.nombre = { titulo, ico, permiso, dibujar(cont, param) }`. `dibujar` devuelve la funcion que la actualiza.
 - La direccion decide la pantalla: `#/reparaciones/ID`. `navegar()` cambia de pantalla y `refrescar()` actualiza la actual.
@@ -30,7 +30,7 @@ Base IndexedDB: `vm_movil_bd` sin nube, y `vm_nube_<cuenta>` para cada cuenta qu
 - **Cambios de stock siempre con `moverStock()`**: valida existencias y crea el movimiento.
 - **Todo dinero se anota con `anotarDinero()`** en la tabla `dinero`: de ahi sale el cuadre de caja.
 - La configuracion es `cfg` (valores por defecto en `DEFECTOS`) y se guarda con `guardarConfig()`.
-- Tablas: articulos, ventas, clientes, ordenes, dinero, turnos, movimientos, proveedores, compras, combos, compat, notas, equipo, fotos, copias, meta.
+- Tablas: articulos, ventas, clientes, ordenes, dinero, turnos, movimientos, proveedores, compras, combos, compat, notas, equipo, fotos, espera, suspendidas, cotizaciones, donantes, fijos, precios, plantillas, copias, meta. Una tabla nueva pide: subir `BD_VERSION`, agregarla en `TABLAS`, en `REVISAR` y en el servidor (`private.tablas`, `ver` y `permitido`).
 
 **Migracion:** `migrar()` copia una sola vez `inventario_bd` y `piezas_bd` (version anterior). Esas bases NO se borran. Los id repetidos de piezas llevan `p-` delante.
 
@@ -42,7 +42,7 @@ Base IndexedDB: `vm_movil_bd` sin nube, y `vm_nube_<cuenta>` para cada cuenta qu
 - Anular y devolver no borran: marcan la venta y anotan la salida de dinero. Usar `netoVenta`, `gananciaDeVenta` y `saldoVenta`, nunca `v.total` directo.
 - Una devolucion que vuelve al stock no cuesta; una unidad dañada si cuenta como perdida. En fiados, primero baja la deuda.
 - Ventas sin costo guardado: ganancia `null`. No se inventa.
-- Reparaciones: `precio` es el total al cliente; ganancia = precio menos costo de piezas. Cuentan el dia que se entregan.
+- Reparaciones: `precio` es el total al cliente; ganancia = precio menos piezas y menos lo que cobran otros talleres. Cuentan el dia que se entregan.
 - Comision: el vendedor gana 40% de la ganancia en Tienda. El tecnico gana 50% (`cfg.comision.instalacion`) de la ganancia de cada pieza que instala y de cada reparacion. Lo fiado y las reparaciones cuentan al terminar de pagarse.
 - El precio de una pieza es **con instalacion**. En la caja hay que elegir quien la instala; el articulo vendido guarda `tecnico` y `comisionPct`. Con "Sin instalacion" no da comision a nadie.
 - La comision del vendedor se marca pagada en la venta (`comisionPagada`); la del tecnico, en el articulo vendido. Usar `itemPagado` y `algunaComisionPagada`.
@@ -51,6 +51,16 @@ Base IndexedDB: `vm_movil_bd` sin nube, y `vm_nube_<cuenta>` para cada cuenta qu
 - La caja se abre con un toque usando lo contado en el ultimo cierre, y se cierra con un toque si cuadra.
 - Ganancia real = ganancia bruta menos gastos menos comisiones. Las compras de mercancia no son gasto (ya cuentan como costo).
 - Recibir una compra actualiza el costo con el promedio ponderado. Un producto creado desde la orden se guarda junto con ella, con cantidad 0.
+- **Dinero por area** (`AREAS`): ventas, reparaciones y general. Es una cuenta, no otra gaveta. `areasDinero(d)` dice de cual es cada movimiento y `saldoFondos()` suma desde el ultimo registro de tipo `fondo`. Una orden de compra es de una sola area; si no alcanza avisa, pero deja seguir. Consumibles y piezas son de reparaciones.
+- Los movimientos con metodo `interno` (`traspaso`, `fondo`) no son dinero que entra o sale: no cuentan en la caja ni en reportes.
+- `calcularReporte().areas`: la suma de las tres netas siempre es igual a `r.real`.
+- Forma de pago: usar `metodos()` y `nombreMetodo()`. Un banco se guarda como `transf:Popular`.
+- **Varias fallas:** `o.trabajos`; `o.precio` es la suma. Leer con `trabajosOrden(o)`, que sirve para ordenes viejas. Varios equipos juntos: `o.grupo` y `o.sub` (R-00005-2).
+- Un accesorio vendido al entregar es una venta normal con `ordenId`. Un cambio por otro producto es una devolucion mas una venta con `cambioDe` y `credito`. Las dos se arman con `armarVenta()`.
+- **Puntos:** no se guarda el saldo, se calcula (`detallePuntos`). Cada venta guarda `puntosCada` y `puntosUsados` del momento.
+- **Gastos fijos:** el gasto lleva id `fijo-<id>-<fecha>` para que dos equipos no lo dupliquen. Los de efectivo nunca se registran solos.
+- Los diagnosticos que trae la app (`PLANTILLAS_BASE`) tienen id fijo: editar uno guarda otro con el mismo id.
+- Al eliminar a una persona, sus ventas y reparaciones conservan el nombre. En la nube se borra tambien su cuenta.
 - La clave del telefono se borra al entregar o cancelar.
 - Sin nube, los PIN solo ordenan quien ve que. Con nube, los permisos los revisa el servidor.
 
@@ -66,6 +76,11 @@ Base IndexedDB: `vm_movil_bd` sin nube, y `vm_nube_<cuenta>` para cada cuenta qu
 - La cantidad puede quedar negativa si dos equipos venden la ultima unidad sin internet: el panel avisa.
 - El registro esta cerrado con un disparador en `auth.users`: tampoco se pueden crear usuarios desde el panel de Supabase, solo con codigo.
 - Los cambios de la base van en un archivo nuevo de `supabase/migrations`. La clave `sb_publishable` puede ser publica; la `secret` jamas va en el codigo.
+
+## Catalogo publico (catalogo.html)
+
+- Pagina aparte: solo carga `1-util.js` y `catalogo.js`. Nada de lo que use de `1-util.js` puede depender de `db`.
+- Lo unico que se ve sin cuenta son las funciones `public.catalogo()` y `catalogo_fotos()`, y solo si `cfg.catalogo.activo`. **Nunca agregar ahi costos, cantidades, IMEI, codigos ni datos de personas.**
 
 ## Compatibilidad
 
@@ -89,10 +104,11 @@ Base IndexedDB: `vm_movil_bd` sin nube, y `vm_nube_<cuenta>` para cada cuenta qu
 
 ## Pendiente
 
-- Consulta en linea para el cliente, WhatsApp automatico y notificaciones a tecnicos.
+- (Hecho el 26 de diciembre de 2026: `0003_taller_y_ventas.sql` ya esta aplicado en el proyecto real.)
+- Consulta en linea de una reparacion para el cliente, WhatsApp automatico y notificaciones con la app cerrada. Los avisos (abandonados, gastos, espera) solo se ven al abrir el panel.
 
 ## Probar y publicar
 
 - `.claude/launch.json` tiene un servidor local de prueba (puerto 5178). Usa datos aparte de los reales.
 - GitHub Pages: subir todo, incluida la carpeta `js`. Si agregas un archivo, ponerlo en `index.html` y en `BASICOS` de `sw.js`.
-- No probado en telefono real: camara, firma con el dedo, impresora de etiquetas y tickets.
+- No probado en telefono real: camara, firma con el dedo, impresora de etiquetas y tickets, y lector de QR.
