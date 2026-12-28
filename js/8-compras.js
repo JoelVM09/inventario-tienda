@@ -137,7 +137,7 @@ function productoNuevo(alListo, recienCreados, dePiezas) {
     ],
     async alGuardar(d) {
       const cantidad = Math.max(1, Math.round(numero(d.cantidad)));
-      const nuevo = normalizar({ id: nuevoId(), nombre: d.nombre, inventario: d.inventario, categoria: d.categoria, variante: d.variante, imagen, cantidad: 0, minimo: Math.max(0, Math.round(numero(d.minimo))),
+      const nuevo = normalizar({ id: nuevoId(), sku: nuevoSku(recienCreados), nombre: d.nombre, inventario: d.inventario, categoria: d.categoria, variante: d.variante, imagen, cantidad: 0, minimo: Math.max(0, Math.round(numero(d.minimo))),
         costo: r2(numero(d.costo)), precio: r2(numero(d.precio)), porImei: d.porImei });
       const igual = [...db.articulos, ...recienCreados].find((a) => a.inventario === nuevo.inventario && simple(nombreCompleto(a)) === simple(nombreCompleto(nuevo)));
       if (igual) {

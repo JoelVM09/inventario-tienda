@@ -100,7 +100,7 @@ const REVISAR = {
   movimientos: (m) => obligatorio(m.nombre, esTexto) && obligatorio(m.cambio, esNumero) && obligatorio(m.fecha, esFecha),
   proveedores: (p) => obligatorio(p.nombre, esTexto) && esTexto(p.telefono),
   compras: (c) => Number.isInteger(c.numero) && c.estado in ESTADOS_COMPRA && Array.isArray(c.items) && esLista(c.items, (i) => obligatorio(i.costo, esPositivo) && obligatorio(i.cantidad, esPositivo)),
-  combos: (c) => obligatorio(c.nombre, esTexto) && obligatorio(c.precio, esPositivo) && Array.isArray(c.items) && c.items.length > 0 && esLista(c.items, (i) => obligatorio(i.cantidad, esPositivo) && i.cantidad > 0),
+  combos: (c) => obligatorio(c.nombre, esTexto) && obligatorio(c.precio, esPositivo) && Array.isArray(c.items) && (c.general ? obligatorio(c.general.forro, esPositivo) && c.general.protector in PROTECTORES_COMBO : c.items.length > 0) && esLista(c.items, (i) => obligatorio(i.cantidad, esPositivo) && i.cantidad > 0),
   compat: (c) => obligatorio(c.tipo, esTexto) && Array.isArray(c.modelos) && c.modelos.length > 0 && c.modelos.every((m) => typeof m === "string") && esLista(c.articulos, esTexto),
   espera: (e) => obligatorio(e.cliente, esTexto) && obligatorio(e.que, esTexto) && e.estado in ESTADOS_ESPERA && [e.telefono, e.modelo, e.tipo, e.articuloId].every(esTexto) && obligatorio(e.fecha, esFecha),
   suspendidas: (s) => Array.isArray(s.carrito?.lineas) && esLista(s.carrito.lineas, (l) => typeof l.id === "string" && obligatorio(l.cantidad, esPositivo)) && obligatorio(s.fecha, esFecha) && obligatorio(s.total, esNumero) && esTexto(s.nota),
@@ -462,14 +462,15 @@ VISTAS.ajustes = {
           dos(campo("Vendedor, por ventas de Tienda (%)", entradaEntero("telefonos", cfg.comision.telefonos, { max: 100, step: "0.01" })), campo("Tecnico, por instalar o reparar (%)", entradaEntero("instalacion", cfg.comision.instalacion, { max: 100, step: "0.01" })))],
         (d) => { const p = (x) => Math.min(100, Math.max(0, numero(x))); return { comision: { telefonos: p(d.telefonos), instalacion: p(d.instalacion) } }; }),
 
-        bloque("Garantias y taller", "La garantia por defecto se usa cuando el articulo no tiene la suya. En cada venta y en cada reparacion se puede cambiar.", [
-          dos(campo("Garantia de accesorios (dias)", entradaEntero("accesorios", cfg.garantias.accesorios)), campo("Garantia de reparaciones (dias)", entradaEntero("reparacion", cfg.garantias.reparacion))),
+        bloque("Garantias y taller", "La garantia por defecto se usa cuando el articulo no tiene la suya. Los protectores no llevan. En cada venta y en cada reparacion se puede cambiar, tambien despues.", [
+          dos(campo("Accesorios (dias)", entradaEntero("diasAccesorio", cfg.garantias.diasAccesorio), "Los domingos no cuentan."), campo("Reparaciones (dias)", entradaEntero("reparacion", cfg.garantias.reparacion))),
+          campo("Celulares y piezas sin instalar (dias)", entradaEntero("accesorios", cfg.garantias.accesorios)),
           campo("Deposito que se sugiere (% del precio)", entradaEntero("deposito", cfg.deposito, { max: 100 })), marca("calidadObligatoria", "No dejar entregar sin el control de calidad", cfg.calidadObligatoria),
           campo("Pruebas de calidad por servicio", area("calidad", cfg.calidad.map((c) => c.servicio + ": " + c.pruebas.join(", ")).join("\n"), { rows: 8, maxlength: 6000 }), "Una linea por servicio. Los que no esten usan la linea Otros.")],
         async (d) => {
           const calidad = d.calidad.split("\n").filter((x) => x.trim()).map((x) => { const n = x.indexOf(":"); return { servicio: x.slice(0, n).trim(), pruebas: separarComas(x.slice(n + 1)) }; });
           if (calidad.some((c) => !c.servicio || !c.pruebas.length)) { await avisar("Escribe cada linea asi: Cambio de bateria: Enciende, Carga"); return null; }
-          return { garantias: { accesorios: entero(d.accesorios), reparacion: entero(d.reparacion) }, deposito: Math.min(100, entero(d.deposito)), calidadObligatoria: d.calidadObligatoria, calidad };
+          return { garantias: { diasAccesorio: entero(d.diasAccesorio), accesorios: entero(d.accesorios), reparacion: entero(d.reparacion) }, deposito: Math.min(100, entero(d.deposito)), calidadObligatoria: d.calidadObligatoria, calidad };
         }),
 
         bloque("Puntos y clientes que recomiendan", "Es opcional. El cliente necesita su ficha en Clientes, y en la caja se escribe su nombre.", [

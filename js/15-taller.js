@@ -212,7 +212,8 @@ function parteAlInventario(d, p) {
       if (a) { const m = moverStock([{ id: a.id, cantidad: 1, costo: a.cantidad > 0 ? r2((a.costo * a.cantidad) / (a.cantidad + 1)) : 0 }], "De donante " + d.nombre); cambios = { articulos: m.articulos, movimientos: m.movimientos }; }
       else {
         if (!x.nombre) { await avisar("Escribe el nombre de la pieza."); return false; }
-        a = normalizar({ id: nuevoId(), nombre: x.nombre, inventario: "piezas", categoria: x.categoria, precio: r2(numero(x.precio)), costo: 0, cantidad: 1, condicion: "recuperada", origen: "Donante " + d.nombre });
+        a = normalizar({ id: nuevoId(), sku: nuevoSku(), nombre: x.nombre, inventario: "piezas", categoria: x.categoria, precio: r2(numero(x.precio)), costo: 0, cantidad: 1, condicion: "recuperada", origen: "Donante " + d.nombre });
+        if (articuloIgual(a)) { await avisar('"' + a.nombre + '" ya existe como pieza recuperada. Eligela arriba, en Donde se suma.'); return false; }
         cambios = { articulos: [a], movimientos: [{ id: nuevoId(), fecha: ahoraISO(), articuloId: a.id, nombre: nombreCompleto(a), cambio: 1, queda: 1, motivo: "De donante " + d.nombre, usuario: usuarioNombre() }] };
       }
       await guardar({ ...cambios, donantes: [conParte(buscar("donantes", d.id), p.id, { estado: "sacada", detalle: "Paso al inventario: " + nombreCompleto(a), articuloId: a.id, fecha: ahoraISO(), usuario: usuarioNombre() })] });
@@ -264,9 +265,9 @@ const reclamarGarantia = (o) => editarOrden(null, { cliente: o.cliente, telefono
 const filtroGarantias = { cara: "", texto: "", ver: "vigentes" };
 function listaGarantias(cara) {
   if (cara === "ordenes") return db.ordenes.filter((o) => o.estado === "entregado").flatMap((o) => garantiasOrden(o).filter((g) => g.hasta).map(({ t, hasta }) => ({ numero: folio(o), quien: o.cliente, que: equipoTexto(o) + ": " + t.servicio, buscar: [o.imei, t.falla, o.telefono].join(" "), desde: o.fechaEntrega, hasta,
-    cubre: o.garantiaCubre || cfg.recibo.cubre, ir: "#/reparaciones/" + o.id, reclamar: () => reclamarGarantia(o), piezas: o.piezas.filter((p) => p.lote?.hasta) })));
+    cubre: o.garantiaCubre || cfg.recibo.cubre, editar: () => editarGarantiaOrden(o), ir: "#/reparaciones/" + o.id, reclamar: () => reclamarGarantia(o), piezas: o.piezas.filter((p) => p.lote?.hasta) })));
   if (cara === "ventas") return db.ventas.filter((v) => !v.anulada).flatMap((v) => v.items.filter((i) => i.garantiaDias > 0 && i.cantidad > (i.devueltas || 0)).map((i) => ({ numero: v.numero ? "Factura " + numeroFactura(v) : "Venta", quien: v.cliente || "Sin nombre", que: i.nombre, buscar: (i.imeis || []).join(" "), desde: v.fecha, hasta: garantiaHasta(v, i),
-    cubre: cfg.recibo.garantiaVenta, reclamar: puede("ventas") && (() => devolver(v)), ver: () => verReciboVenta(v) })));
+    cubre: cfg.recibo.garantiaVenta, editar: () => editarGarantiaVenta(v), reclamar: puede("ventas") && (() => devolver(v)), ver: () => verReciboVenta(v) })));
   return db.compras.filter((c) => c.estado === "recibida").flatMap((c) => c.items.filter((i) => i.garantiaDias > 0).map((i) => ({ numero: numeroCompra(c), quien: c.proveedor || "Proveedor", que: i.cantidad + " x " + i.nombre, buscar: "", desde: i.garantiaDesde || c.fechaRecibida, hasta: sumarDias(i.garantiaDesde || c.fechaRecibida, i.garantiaDias),
     cubre: "", telefono: buscar("proveedores", c.proveedorId)?.telefono })));
 }
@@ -285,7 +286,7 @@ VISTAS.garantias = {
         h("div", { clase: "ficha-cabeza" }, h("div", null, g.ir ? h("a", { href: g.ir }, h("strong", null, g.numero)) : h("strong", null, g.numero), h("small", null, g.quien)), pastilla(quedan(g) > 0 ? "Quedan " + plural(quedan(g), "dia", "dias") : "Vencida", quedan(g) <= 0 ? "gris" : quedan(g) <= 7 ? "ambar" : "verde")),
         h("p", null, g.que), h("small", null, "Del " + formatoDia(g.desde) + " al " + formatoDia(g.hasta)), g.cubre && h("small", null, g.cubre),
         (g.piezas || []).map((p) => h("small", null, "Pieza " + p.nombre + ": el proveedor " + p.lote.proveedor + " la cubre " + (Date.parse(p.lote.hasta) >= ahora ? "hasta el " : "solo hasta el ") + formatoDia(p.lote.hasta))),
-        h("div", { clase: "acciones" }, g.reclamar && quedan(g) > 0 && boton("Usar la garantia", "secundario", g.reclamar), g.ver && boton("Factura", "secundario", g.ver), g.telefono && boton("Reclamar", "verde", () => abrirWhatsApp(g.telefono, "Hola, le escribimos de " + cfg.negocio.nombre + ". Queremos reclamar la garantia de: " + g.que + ", comprado el " + formatoDia(g.desde) + "."), "whatsapp"))),
+        h("div", { clase: "acciones" }, g.reclamar && quedan(g) > 0 && boton("Usar la garantia", "secundario", g.reclamar), g.ver && boton("Factura", "secundario", g.ver), g.editar && boton("Cambiar dias", "secundario", g.editar), g.telefono && boton("Reclamar", "verde", () => abrirWhatsApp(g.telefono, "Hola, le escribimos de " + cfg.negocio.nombre + ". Queremos reclamar la garantia de: " + g.que + ", comprado el " + formatoDia(g.desde) + "."), "whatsapp"))),
       f.texto ? "Nada coincide con la busqueda." : "No hay garantias aqui.");
     };
     texto.addEventListener("input", esperar(() => { f.texto = texto.value; pintar(); }));

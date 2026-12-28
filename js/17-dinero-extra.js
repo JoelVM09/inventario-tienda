@@ -1,7 +1,7 @@
 // ===== 17. DINERO: fondos separados, gastos fijos y banco de precios =====
 
 // ----- Fondos: el dinero de accesorios y el de reparaciones, cada uno por su lado -----
-// Son una cuenta, no otra gaveta: el efectivo sigue junto en la caja.
+// La caja cuenta el efectivo de accesorios y lo general; el de reparaciones se guarda aparte.
 function zonaFondos() {
   if (!puedeVerFondos()) return null;
   const s = saldoFondos(), sinPoner = !db.dinero.some((d) => d.tipo === "fondo");
@@ -15,12 +15,14 @@ function traspasar() {
   const s = saldoFondos();
   formulario({
     titulo: "Pasar dinero", ancho: "chica",
-    campos: [dos(campo("De", lista("de", Object.entries(AREAS), "ventas")), campo("A", lista("a", Object.entries(AREAS), "general"))), campo("Monto", entradaDinero("monto", "", { required: true, min: 0.01 }), Object.entries(AREAS).map(([id, n]) => n + ": " + moneda(s[id])).join(". ")), campo("Motivo", entrada("detalle", "", { required: true, placeholder: "Su parte del alquiler" }))],
+    campos: [dos(campo("De", lista("de", Object.entries(AREAS), "ventas")), campo("A", lista("a", Object.entries(AREAS), "general"))), campo("Monto", entradaDinero("monto", "", { required: true, min: 0.01 }), Object.entries(AREAS).map(([id, n]) => n + ": " + moneda(s[id])).join(". ")), campo("Motivo", entrada("detalle", "", { required: true, placeholder: "Su parte del alquiler" })),
+      marca("efectivo", "Tambien pase los billetes: sumar o restar el efectivo de la caja", false)],
     async alGuardar(d) {
       const monto = r2(numero(d.monto));
       if (d.de === d.a || !(monto > 0)) { await avisar("Elige dos areas distintas y un monto."); return false; }
-      const pase = nuevoId(), turnoId = null; // no pasa por la gaveta: solo cambia de cuenta
-      await guardar({ dinero: [anotarDinero("traspaso", -monto, "interno", d.detalle, { area: d.de, pase, turnoId }), anotarDinero("traspaso", monto, "interno", d.detalle, { area: d.a, pase, turnoId })] });
+      // sin billetes no pasa por la caja: solo cambia de cuenta
+      const pase = nuevoId(), como = d.efectivo ? "efectivo" : "interno", turnoId = d.efectivo ? turnoAbierto()?.id || null : null;
+      await guardar({ dinero: [anotarDinero("traspaso", -monto, como, d.detalle, { area: d.de, pase, turnoId }), anotarDinero("traspaso", monto, como, d.detalle, { area: d.a, pase, turnoId })] });
       refrescar();
     },
   });

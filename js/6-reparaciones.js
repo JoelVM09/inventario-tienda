@@ -29,8 +29,11 @@ function reincidencia(o) {
   const palabras = new Set(trabajosOrden(o).flatMap((t) => palabrasFalla(t.falla)));
   return { anteriores, misma: anteriores.find((x) => x.id === o.garantiaDe || trabajosOrden(x).some((t) => servicios.has(t.servicio) || palabrasFalla(t.falla).some((p) => palabras.has(p)))) };
 }
-// Primero lo urgente, despues lo que volvio por la misma falla, despues lo mas reciente
-const pesoOrden = (o) => (enTaller(o) ? (o.urgente ? 2 : 0) + (reincidencia(o)?.misma ? 1 : 0) : 0);
+// Orden del taller: urgentes, lo que se esta trabajando, lo recien recibido y, al fondo, lo que ya esta listo.
+// Dentro de cada grupo va primero lo que volvio por la misma falla y despues lo mas reciente.
+const GRUPOS_TALLER = { 4: "Urgentes", 3: "En reparacion, diagnostico o esperando pieza", 2: "Recibidos", 1: "Listos para entregar" };
+const grupoTaller = (o) => (!enTaller(o) ? 0 : o.estado === "listo" ? 1 : o.urgente ? 4 : o.estado === "recibido" ? 2 : 3);
+const pesoOrden = (o) => grupoTaller(o) + (enTaller(o) && reincidencia(o)?.misma ? 0.5 : 0);
 
 VISTAS.reparaciones = {
   titulo: "Reparaciones", ico: "reparar", permiso: "reparaciones",
@@ -38,18 +41,20 @@ VISTAS.reparaciones = {
     if (id) return dibujarOrden(cont, id);
     const f = filtroOrdenes;
     const texto = h("input", { type: "search", value: f.texto, placeholder: "Buscar por cliente, orden, equipo o IMEI", "aria-label": "Buscar orden" });
-    const estados = h("div", { clase: "chips deslizar" });
+    const estados = h("div", { clase: "estados-filtro", role: "group", "aria-label": "Filtrar por estado" });
     const caja = h("div", { clase: "rejilla" });
     const pasa = (o, ver) => (ver === "taller" ? enTaller(o) : ver === "todas" ? true : ver === "atrasadas" ? atrasada(o) : ver === "olvidadas" ? diasListo(o) >= cfg.retiro.recordar : ver === "urgentes" ? enTaller(o) && !!o.urgente : ver === "externos" ? enOtroTaller(o) : ver.startsWith("dias") ? abandono(o) === Number(ver.slice(4)) : o.estado === ver);
     const pintar = () => {
-      const chip = (ver, nombre, color) => {
-        const n = db.ordenes.filter((o) => pasa(o, ver)).length;
-        return h("button", { type: "button", clase: "chip " + color, "aria-pressed": String(f.ver === ver), onclick: () => { f.ver = ver; pintar(); } }, h("strong", null, String(n)), h("span", null, nombre));
-      };
-      const lugar = estados.scrollLeft;
-      estados.replaceChildren(chip("taller", "En el taller", ""), chip("urgentes", "Urgentes", "rojo"), ...ESTADOS_ORDEN.map(([e, n, c]) => chip(e, n, c)), chip("atrasadas", "Atrasadas", "rojo"), chip("externos", "En otro taller", "morado"), chip("olvidadas", "Sin retirar", "ambar"), ...[...PLAZOS_ABANDONO].reverse().map((d) => chip("dias" + d, d + "+ dias listo", "rojo")), chip("todas", "Todas", "gris"));
-      estados.scrollLeft = lugar;
-      listaPorPartes(caja, db.ordenes.filter((o) => (f.texto ? true : pasa(o, f.ver)) && coincide(f.texto, textoOrden(o))).map((o) => [o, pesoOrden(o)]).sort(([a, x], [b, y]) => y - x || Date.parse(b.fecha) - Date.parse(a.fecha)).map(([o]) => o), tarjetaOrden,
+      const cuantas = (ver) => db.ordenes.filter((o) => pasa(o, ver)).length;
+      const chip = (ver, nombre, color) => h("button", { type: "button", clase: "chip " + color, "aria-pressed": String(f.ver === ver), onclick: () => { f.ver = ver; pintar(); } }, h("strong", null, String(cuantas(ver))), h("span", null, nombre));
+      // Los estados a la vista, sin deslizar; lo que se busca de vez en cuando, en la lista
+      const otros = [["atrasadas", "Atrasadas"], ["olvidadas", "Sin retirar"], ...[...PLAZOS_ABANDONO].reverse().map((d) => ["dias" + d, "Listos hace " + d + " dias o mas"]), ["externos", "En otro taller"], ["cancelado", "Cancelados"], ["todas", "Todas las ordenes"]];
+      const enOtros = otros.some(([ver]) => ver === f.ver);
+      estados.replaceChildren(chip("taller", "En el taller", ""), chip("urgentes", "Urgentes", "rojo"), ...ESTADOS_ORDEN.filter(([e]) => e !== "cancelado").map(([e, n, c]) => chip(e, n, c)),
+        lista("otros", [["", "Mas filtros"], ...otros.map(([ver, n]) => [ver, n + " (" + cuantas(ver) + ")"])], enOtros ? f.ver : "", { clase: enOtros ? "elegido" : "", "aria-label": "Mas filtros", onchange: (ev) => { f.ver = ev.target.value || "taller"; pintar(); } }));
+      const ordenes = db.ordenes.filter((o) => (f.texto ? true : pasa(o, f.ver)) && coincide(f.texto, textoOrden(o))).map((o) => [o, pesoOrden(o)]).sort(([a, x], [b, y]) => y - x || Date.parse(b.fecha) - Date.parse(a.fecha)).map(([o]) => o);
+      const filas = f.ver !== "taller" || f.texto ? ordenes : ordenes.flatMap((o, n) => (n === 0 || grupoTaller(o) !== grupoTaller(ordenes[n - 1]) ? [{ grupo: GRUPOS_TALLER[grupoTaller(o)] + " (" + ordenes.filter((x) => grupoTaller(x) === grupoTaller(o)).length + ")" }, o] : [o]));
+      listaPorPartes(caja, filas, (o) => (o.id ? tarjetaOrden(o) : h("h2", { clase: "titulo-grupo" }, o.grupo)),
         db.ordenes.length === 0 ? "Todavia no hay reparaciones. Usa Recibir equipo para registrar la primera." : "No hay ordenes aqui.");
     };
     texto.addEventListener("input", esperar(() => { f.texto = texto.value; pintar(); }));
@@ -281,7 +286,8 @@ function dibujarOrden(cont, id) {
         abierta && boton("+ Otro equipo del cliente", "secundario", () => editarOrden(null, { cliente: o.cliente, telefono: o.telefono, tecnico: o.tecnico, grupo: o.grupo || o.id })),
         puede("caja") && o.estado !== "cancelado" && boton("Venderle un accesorio", "secundario", () => { carrito.cliente = o.cliente; cambioCarrito(); location.hash = "#/caja"; }),
         abierta && boton("Cancelar orden", "secundario peligro", () => cancelarOrden(o)),
-        o.estado === "entregado" && boton("Volvio por garantia", "secundario", () => reclamarGarantia(o))),
+        o.estado === "entregado" && boton("Volvio por garantia", "secundario", () => reclamarGarantia(o)),
+        o.estado === "entregado" && boton("Cambiar garantia", "secundario", () => editarGarantiaOrden(o))),
       h("div", { clase: "columnas" },
         h("section", { clase: "ficha" }, h("h3", null, "Equipo"),
           h("div", { clase: "info" }, trabajos.map((t, n) => info(trabajos.length > 1 ? "Falla " + (n + 1) : "Falla", [t.falla, t.servicio, trabajos.length > 1 && moneda(t.precio)].filter(Boolean).join(". "))), info("Tecnico", o.tecnico || "Sin asignar"), info("IMEI", o.imei), info("Color", o.color), info("Estado fisico", o.estadoFisico),
@@ -389,7 +395,8 @@ async function entregarOrden(o) {
   if (malas.length && !(await confirmar("En el control de calidad fallo: " + malas.join(", ") + ".", "Entregar igual"))) return;
   const saldo = saldoOrden(o);
   const firma = cuadroFirma();
-  const metodo = lista("metodo", metodos()), monto = saldo > 0 && entradaDinero("monto", saldo, { required: true, max: saldo });
+  const dueno = esDueno(); // solo el dueño entrega con saldo pendiente
+  const metodo = lista("metodo", metodos()), monto = saldo > 0 && entradaDinero("monto", saldo, { required: !dueno, min: dueno ? 0 : saldo, max: saldo });
   const aPagar = () => r2((monto ? numero(monto.value) : 0) + accesorios.total());
   const cobro = h("p", { clase: "suma-trabajos" }), pago = h("div", { clase: "campo" });
   const cambio = zonaDevuelta(aPagar, () => metodo.value);
@@ -404,13 +411,15 @@ async function entregarOrden(o) {
     campos: [
       h("div", { clase: "cuentas" }, h("p", null, "Precio", h("b", null, moneda(o.precio))), h("p", null, "Ya pago", h("b", null, moneda(pagadoOrden(o)))), h("p", { clase: "fuerte" }, "Falta por cobrar", h("b", null, moneda(saldo)))),
       o.precio === 0 && !o.garantiaDe && h("p", { clase: "nota-aviso" }, "Esta orden tiene precio $0.00. Si vas a cobrar, cierra y ponle el precio en Editar."),
-      monto && campo("Paga ahora de la reparacion", monto, "Si paga menos, el resto queda en Pagos pendientes."),
+      monto && campo("Paga ahora de la reparacion", monto, dueno ? "Puede pagar una parte o nada: el resto queda en Pagos pendientes." : "Tiene que pagar todo. Entregar con saldo pendiente solo lo puede hacer el dueño, desde su cuenta."),
       puede("caja") && seccion("Accesorios que se lleva", h("p", { clase: "nota" }, "Se cobran aparte, en su propia factura, y salen del inventario."), accesorios.nodo, vende && campo("Vendedor", lista("vendedor", [["", "Sin vendedor"], ...vendedores()], ""))), pago,
       (o.accesorios || []).length > 0 && marca("accesorios", "Accesorios devueltos: " + o.accesorios.join(", "), false, { required: true }),
       seccion("Firma de quien retira", firma.nodo, boton("Borrar firma", "secundario", firma.limpiar)),
     ],
     async alGuardar(d) {
       const monto = saldo > 0 ? r2(numero(d.monto)) : 0;
+      if (monto < saldo && !esDueno()) { await avisar("Falta cobrar " + moneda(r2(saldo - monto)) + ". Solo el dueño puede entregar un equipo con saldo pendiente."); return false; }
+      if (monto < saldo && !(await confirmar(o.cliente + " queda debiendo " + moneda(r2(saldo - monto)) + ". Sale en Pagos pendientes.", "Entregar con saldo"))) return false;
       if (accesorios.lineas.length && cfg.exigirCaja && !turnoAbierto()) { await avisar("Abre la caja antes de vender los accesorios."); return false; }
       const fecha = ahoraISO();
       const nueva = conHistorial(buscar("ordenes", o.id), "Equipo entregado" + (monto > 0 ? ", pago " + moneda(monto) : "") + (saldo - monto > 0 ? ", queda debiendo " + moneda(r2(saldo - monto)) : ""), {

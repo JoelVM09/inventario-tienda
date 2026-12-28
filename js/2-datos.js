@@ -126,7 +126,7 @@ const DEFECTOS = {
     cubre: "La garantia cubre solo la pieza cambiada y la mano de obra. No cubre golpes, humedad ni otras fallas." },
   etiqueta: { ancho: 50, alto: 30, precio: true, nombre: true, codigo: "barras" },
   bancos: ["Banreservas", "Popular", "BHD"], // cada uno sale como una forma de pago por transferencia
-  garantias: { accesorios: 0, reparacion: 30 }, // dias, cuando el articulo no tiene los suyos
+  garantias: { diasAccesorio: 3, accesorios: 0, reparacion: 30 }, // dias, cuando el articulo no tiene los suyos. "accesorios" quedo para celulares y piezas sin instalar
   deposito: 50, // % que se sugiere pedir antes de comprar o cambiar una pieza
   puntos: { activo: false, porCada: 100, valor: 1 }, // un punto por cada $100; cada punto vale $1
   referidos: { activo: false, puntos: 50 },
@@ -178,7 +178,11 @@ function unir(base, guardado) {
   }
   return r;
 }
-const aplicarConfig = (guardada) => { cfg = unir(DEFECTOS, guardada); };
+const aplicarConfig = (guardada) => {
+  cfg = unir(DEFECTOS, guardada);
+  const g = guardada?.garantias; // quien ya tenia puesta una garantia de accesorios conserva la suya
+  if (g && g.diasAccesorio === undefined && g.accesorios > 0) cfg.garantias.diasAccesorio = g.accesorios;
+};
 async function guardarConfig(cambios) {
   const nueva = unir(cfg, cambios);
   await guardar({ meta: [{ ...nueva, id: "config" }] });
@@ -240,7 +244,7 @@ const METODOS_FIJOS = { efectivo: "Efectivo", tarjeta: "Tarjeta", transferencia:
 const metodos = () => [["efectivo", "Efectivo"], ["tarjeta", "Tarjeta"], ...cfg.bancos.map((b) => ["transf:" + b, "Transferencia " + b]), ["transferencia", cfg.bancos.length ? "Transferencia, otro banco" : "Transferencia"]];
 const nombreMetodo = (m) => METODOS_FIJOS[m] || (m?.startsWith("transf:") ? "Transferencia " + m.slice(7) : m || "Efectivo");
 // Los que no van a la gaveta y tuvieron movimiento, aunque ese banco ya no este en la lista
-const otrosMetodos = (movs) => [...new Set(["tarjeta", "transferencia", ...movs.map((d) => d.metodo)])].filter((m) => m !== "efectivo" && m !== "interno" && movs.some((d) => d.metodo === m && d.monto !== 0));
+const otrosMetodos = (movs, valor = (d) => d.monto) => [...new Set(["tarjeta", "transferencia", ...movs.map((d) => d.metodo)])].filter((m) => m !== "efectivo" && m !== "interno" && movs.some((d) => d.metodo === m && valor(d) !== 0));
 const turnoAbierto = () => db.turnos.find((t) => !t.cierre);
 // monto positivo = entra dinero, negativo = sale
 function anotarDinero(tipo, monto, metodo, detalle, extra) {
@@ -361,6 +365,7 @@ function deudas() {
 let usuario = null;
 const usuarioNombre = () => (usuario ? usuario.nombre : "");
 const hayAcceso = () => !!sesion || db.equipo.some((e) => e.rol === "dueño" && e.pin && e.activo !== false);
+const esDueno = () => !hayAcceso() || usuario?.rol === "dueño";
 // Permisos especiales que no son una pantalla: costos, editar, anular, clave
 function puede(permiso) {
   if (Array.isArray(permiso)) return permiso.some(puede);

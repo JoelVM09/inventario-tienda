@@ -347,7 +347,10 @@ function telefonoWA(tel) {
 async function abrirWhatsApp(tel, texto) {
   const n = telefonoWA(tel);
   if (n.length < 10) { await avisar("Este cliente no tiene un telefono valido."); return false; }
-  window.open("https://wa.me/" + n + "?text=" + encodeURIComponent(texto), "_blank", "noopener");
+  const app = typeof cualWhatsApp === "function" ? await cualWhatsApp() : ""; // el catalogo de clientes no pregunta (ver 18-correcciones.js)
+  if (app === null) return false;
+  if (app) location.href = "intent://send?phone=" + n + "&text=" + encodeURIComponent(texto) + "#Intent;scheme=whatsapp;package=" + app + ";end";
+  else window.open("https://wa.me/" + n + "?text=" + encodeURIComponent(texto), "_blank", "noopener");
   return true;
 }
 // "Hola {cliente}" + { cliente: "Ana" } -> "Hola Ana"

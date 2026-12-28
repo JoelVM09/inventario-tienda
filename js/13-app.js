@@ -72,7 +72,7 @@ VISTAS.panel = {
         puede("ventas") && h("section", { clase: "hoy" },
           h("div", { clase: "hoy-principal" }, h("span", null, "Ingresos de hoy"), h("strong", null, moneda(hoy.ingresos)),
             h("small", null, plural(hoy.ventas.length, "venta", "ventas") + " y " + plural(hoy.ordenes.filter((o) => o.estado === "entregado").length, "reparacion entregada", "reparaciones entregadas"))),
-          h("div", { clase: "datos" }, costos && dato("Ganancia de hoy", moneda(hoy.bruta), hoy.bruta < 0 ? "malo" : ""), costos && dato("Ingresos del mes", moneda(mes.ingresos)), costos && dato("Ganancia real del mes", moneda(mes.real), mes.real < 0 ? "malo" : ""),
+          h("div", { clase: "datos" }, costos && dato("Ganancia de hoy", moneda(hoy.bruta), hoy.bruta < 0 ? "malo" : ""), costos && dato("Ingresos del mes", moneda(mes.ingresos)), costos && h("button", { type: "button", clase: "dato" + (mes.real < 0 ? " malo" : ""), onclick: () => verDesglose({ tipo: "mes" }) }, h("span", null, "Ganancia real del mes"), h("strong", null, moneda(mes.real)), h("span", null, "Toca para ver el detalle")),
             costos && dato("Neta de ventas, mes", moneda(mes.areas.ventas.neta), mes.areas.ventas.neta < 0 ? "malo" : ""), costos && dato("Neta de reparaciones, mes", moneda(mes.areas.reparaciones.neta), mes.areas.reparaciones.neta < 0 ? "malo" : ""),
             h("a", { clase: "dato ambar", href: "#/pendientes" }, h("span", null, "Te deben"), h("strong", null, moneda(sumar(deudas(), (d) => d.saldo)))))),
         h("div", { clase: "columnas" },
@@ -114,7 +114,7 @@ function dibujarMenu() {
 function menuMas() {
   const v = ventana({
     titulo: "Menu", cuerpo: h("nav", { clase: "menu-mas" }, visibles().filter((id) => !ABAJO.includes(id)).map(enlaceMenu),
-      eventoInstalar && boton("Instalar app", "enlace-menu", instalar, "nube"), usuario && boton("Salir (" + usuario.nombre + ")", "enlace-menu", salir, "salir"),
+      boton("WhatsApp", "enlace-menu", elegirWhatsApp, "whatsapp"), eventoInstalar && boton("Instalar app", "enlace-menu", instalar, "nube"), usuario && boton("Salir (" + usuario.nombre + ")", "enlace-menu", salir, "salir"),
       esIos && !yaInstalada && h("p", { clase: "nota" }, "Para instalarla en iPhone: toca Compartir y luego Agregar a pantalla de inicio.")),
   });
   v.dlg.addEventListener("click", (ev) => { if (ev.target.closest("a, .enlace-menu")) v.cerrar(); });

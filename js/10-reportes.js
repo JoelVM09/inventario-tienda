@@ -37,6 +37,21 @@ function calcularReporte(periodo) {
   for (const g of gastos) for (const [area, n] of Object.entries(areasDinero(g))) mas(area, "gastos", -n);
   for (const a of Object.values(r.areas)) a.neta = r2(a.bruta - a.comisiones - a.gastos);
 
+  // De donde sale la ganancia final, renglon por renglon (ver verDesglose)
+  const d = r.desglose = { ventas: 0, reparaciones: 0, devoluciones: 0, mercancia: 0, piezas: sumar(ordenes, costoPiezas), sinCosto: 0 };
+  d.reparaciones = r.ingresoOrdenes;
+  for (const v of ventas) {
+    const conCosto = gananciaDeVenta(v) !== null;
+    for (const i of v.items) {
+      const area = areaItem(v, i), devueltas = i.devueltas || 0;
+      d[area] = r2(d[area] + i.precio * i.cantidad);
+      d.devoluciones = r2(d.devoluciones + i.precio * devueltas);
+      if (!conCosto) d.sinCosto = r2(d.sinCosto + i.precio * (i.cantidad - devueltas)); // no se sabe cuanto costo: no cuenta en la ganancia
+      else if (area === "ventas") d.mercancia = r2(d.mercancia + costoItem(i));
+      else d.piezas = r2(d.piezas + costoItem(i));
+    }
+  }
+
   // Agrupa sumando: agrupar(lista, clave, { campo: funcion })
   const agrupar = (lista, clave, campos) => {
     const m = new Map();
@@ -75,6 +90,24 @@ function calcularReporte(periodo) {
   for (const [f, n] of dias) m.set(clave(f), r2((m.get(clave(f)) || 0) + n));
   r.serie = [...m].map(([k, n]) => ({ nombre: porMes ? new Date(k + "-15T12:00:00").toLocaleDateString("es-DO", { month: "short", year: "numeric" }) : formatoDia(k), monto: n }));
   return r;
+}
+
+// La ganancia final, paso por paso. Se abre tocando la ganancia del mes en el panel o en el reporte.
+const lineasDesglose = (r) => [
+  ["Ingresos por ventas", r.desglose.ventas], ["Ingresos por reparaciones", r.desglose.reparaciones], ["Costos de mercancia", -r.desglose.mercancia], ["Costos de piezas utilizadas", -r.desglose.piezas],
+  ["Gastos operativos", -r.totalGastos], ["Comisiones", -r.comisiones], ["Devoluciones", -r.desglose.devoluciones], ...(r.desglose.sinCosto ? [["Ventas sin precio de compra (no se sabe su ganancia)", -r.desglose.sinCosto]] : []),
+];
+function verDesglose(periodo) {
+  const caja = h("div", { clase: "apilado" });
+  const pintar = () => {
+    const r = calcularReporte(periodo);
+    rellenar(caja, h("div", { clase: "cuentas" }, lineasDesglose(r).map(([n, monto]) => h("p", null, n, h("b", { clase: monto < 0 ? "malo" : "" }, moneda(monto || 0)))),
+      h("p", { clase: "fuerte" }, "Ganancia final", h("b", { clase: r.real < 0 ? "malo" : "bueno" }, moneda(r.real)))),
+      h("p", { clase: "nota" }, "Las piezas instaladas desde la caja cuentan como reparaciones. Las comisiones cuentan cuando se ganan, aunque todavia no se hayan pagado."),
+      r.porGasto.length > 0 && h("details", { clase: "mas-datos" }, h("summary", null, "Ver los gastos"), h("div", { clase: "cuentas" }, r.porGasto.map((g) => h("p", null, g.nombre, h("b", null, moneda(g.monto)))))));
+  };
+  ventana({ titulo: "De donde sale la ganancia", cuerpo: [selectorPeriodo(periodo, pintar), caja] });
+  pintar();
 }
 
 // Columnas por dia. Al pasar el mouse o tocar una, arriba se lee su fecha y su monto.
@@ -118,7 +151,7 @@ VISTAS.reportes = {
       const conGanancia = (f) => moneda(f.ganancia) + " (" + plural(f.cantidad, "vez", "veces") + ")";
       rellenar(caja,
         h("section", { clase: "resultado" },
-          h("div", { clase: "resultado-grande" }, h("span", null, "Ganancia real"), h("strong", { clase: r.real < 0 ? "malo" : "" }, moneda(r.real)), h("small", null, "Lo que queda despues de mercancia, gastos y comisiones")),
+          h("div", { clase: "resultado-grande" }, h("span", null, "Ganancia real"), h("strong", { clase: r.real < 0 ? "malo" : "" }, moneda(r.real)), h("small", null, "Lo que queda despues de mercancia, gastos y comisiones"), boton("Ver de donde sale", "secundario", () => verDesglose({ ...periodoReporte }))),
           h("div", { clase: "cuentas" }, h("p", null, "Ventas (" + r.ventas.length + ")", h("b", null, moneda(r.ingresoVentas))), h("p", null, "Reparaciones entregadas (" + r.ordenes.filter((o) => o.estado === "entregado").length + ")", h("b", null, moneda(r.ingresoOrdenes))),
             h("p", null, "Costo de mercancia y piezas", h("b", null, moneda(-r.costo))), h("p", { clase: "fuerte" }, "Ganancia bruta", h("b", null, moneda(r.bruta))),
             h("p", null, "Gastos", h("b", null, moneda(-r.totalGastos))), h("p", null, "Comisiones", h("b", null, moneda(-r.comisiones))), h("p", { clase: "fuerte" }, "Ganancia real", h("b", null, moneda(r.real))))),
@@ -142,6 +175,7 @@ function excelReporte(r) {
   const tabla = (nombre, titulos, filas) => ({ nombre, filas: [titulos, ...filas] });
   descargarExcel([
     tabla("Resumen", ["Concepto", "Monto"], [["Ventas", r.ingresoVentas], ["Reparaciones", r.ingresoOrdenes], ["Ingresos", r.ingresos], ["Costo de mercancia y piezas", r.costo], ["Ganancia bruta", r.bruta], ["Gastos", r.totalGastos], ["Comisiones", r.comisiones], ["Ganancia real", r.real]]),
+    tabla("Detalle de la ganancia", ["Concepto", "Monto"], [...lineasDesglose(r), ["Ganancia final", r.real]]),
     tabla("Ganancia por area", ["Area", "Ingresos", "Ganancia bruta", "Comisiones", "Gastos", "Ganancia neta"], Object.entries(r.areas).map(([id, a]) => [AREAS[id], a.ingresos, a.bruta, a.comisiones, a.gastos, a.neta])),
     tabla("Ingresos por fecha", ["Fecha", "Ingresos"], r.serie.map((s) => [s.nombre, s.monto])),
     tabla("Ventas", ["Fecha", "Factura", "Cliente", "Vendedor", "Pago", "Articulos", "Total", "Ganancia", "Comision", "Debe"], r.ventas.map((v) => [formatoFecha(v.fecha), v.numero ? numeroFactura(v) : "", v.cliente, v.vendedor, nombreMetodo(v.metodo), v.items.map((i) => i.cantidad + " x " + i.nombre).join(", "), netoVenta(v), gananciaDeVenta(v) ?? "Sin costo", comisionVenta(v), saldoVenta(v)])),

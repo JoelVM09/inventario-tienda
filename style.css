@@ -170,8 +170,17 @@ button.chip { min-height: 42px; padding: .3rem .8rem; background: var(--f); colo
 .pestanas button[aria-pressed="true"] { background: var(--papel); color: var(--tinta); box-shadow: 0 1px 3px rgb(11 21 51 / .18); }
 
 .buscar { position: sticky; top: calc(61px + env(safe-area-inset-top, 0px)); z-index: 5; padding: .3rem 0; background: var(--fondo); }
+.estados-filtro { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: .4rem; }
+.estados-filtro .chip { justify-content: flex-start; gap: .35rem; padding: .3rem .6rem; font-size: .82rem; text-align: left; } .estados-filtro select { grid-column: span 2; min-height: 42px; } .estados-filtro select.elegido { border: 2px solid var(--azul); font-weight: 700; }
+.titulo-grupo { grid-column: 1 / -1; margin-top: .4rem; font-size: 1rem; }
+.paginas { grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; gap: .5rem; } .paginas select { width: auto; } .con-paginas { scroll-margin-top: calc(125px + env(safe-area-inset-top, 0px)); }
+.fila-elegir[aria-pressed="true"] { border-color: var(--azul); box-shadow: inset 0 0 0 1px var(--azul); background: var(--azul-f); }
+.fila-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; } .variante { display: grid; gap: .5rem; } .foto-variante { display: flex; align-items: center; gap: .8rem; }
+.tabla-combos { display: grid; grid-template-columns: 5rem 1fr 1fr; gap: .4rem .6rem; align-items: center; } .tabla-combos b { font-size: .82rem; }
+.campo-dias { display: grid; gap: .1rem; justify-items: end; } .campo-dias small { text-align: right; }
+.renglon > .campo-dias { flex: none; } button.dato { justify-items: start; justify-content: stretch; align-items: normal; min-height: 0; font-weight: 400; text-align: left; line-height: inherit; }
 .filtros { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: .5rem; }
-@media (min-width: 900px) { .buscar { top: 0; } .deslizar { flex-wrap: wrap; margin: 0; padding: 0; } }
+@media (min-width: 900px) { .con-paginas { scroll-margin-top: 65px; } .buscar { top: 0; } .deslizar { flex-wrap: wrap; margin: 0; padding: 0; } }
 
 .renglon, .fila-elegir { display: flex; align-items: center; gap: .6rem; width: 100%; padding: .55rem .7rem; border: 1px solid var(--linea); border-radius: 10px; background: var(--papel); color: var(--tinta); font-weight: 400; text-align: left; }
 .renglon > span, .fila-elegir > span:not(.pastilla) { flex: 1; min-width: 0; } .renglon > strong { white-space: nowrap; }

@@ -65,7 +65,14 @@ function verRecibo(titulo, hoja, telefono, textoWA, extra, arriba) {
   });
 }
 
-const garantiaHasta = (v, i) => (i.garantiaDias ? sumarDias(v.fecha, i.garantiaDias) : null);
+// Los domingos no se cuentan en los accesorios (la tienda no abre). El ultimo dia vale completo.
+function sumarDiasLaborales(iso, dias) {
+  const f = new Date(iso);
+  for (let n = 0; n < dias;) { f.setDate(f.getDate() + 1); if (f.getDay() !== 0) n++; }
+  f.setHours(23, 59, 59, 0);
+  return f.toISOString();
+}
+const garantiaHasta = (v, i) => (i.garantiaDias ? (i.sinDomingos ? sumarDiasLaborales : sumarDias)(v.fecha, i.garantiaDias) : null);
 const garantiaVigente = (v, i) => { const g = garantiaHasta(v, i); return !!g && Date.parse(g) >= Date.now(); };
 
 function verReciboVenta(v) {
@@ -135,11 +142,14 @@ function fichaVenta(v) {
     h("ul", null, v.items.map((i) => h("li", null, i.cantidad + " x " + i.nombre + " (" + moneda(i.precio) + ")" + (i.rebaja > 0 ? ", rebaja " + moneda(i.rebaja) : "") + (i.imeis ? ", IMEI " + i.imeis.join(", ") : ""),
       i.tecnico && pastilla("Instalo " + i.tecnico, "azul"), i.devueltas > 0 && pastilla("Devueltas " + i.devueltas, "ambar"), i.cambios > 0 && pastilla("Cambio por garantia " + i.cambios, "ambar"),
       i.garantiaDias && pastilla((garantiaVigente(v, i) ? "Garantia hasta " : "Garantia vencio ") + formatoDia(garantiaHasta(v, i)), garantiaVigente(v, i) ? "verde" : "gris")))),
+    (v.historial || []).map((x) => h("small", null, formatoDia(x.fecha) + ": " + x.texto + (x.usuario ? " (" + x.usuario + ")" : ""))),
     (v.anulada || saldoVenta(v) > 0) && h("p", null, v.anulada && pastilla("Anulada" + (v.fechaAnulacion ? " el " + formatoDia(v.fechaAnulacion) : ""), "rojo"), saldoVenta(v) > 0 && pastilla("Debe " + moneda(saldoVenta(v)), "ambar")),
     h("div", { clase: "acciones" },
       v.numero && boton("Factura", "secundario", () => verReciboVenta(v)),
       saldoVenta(v) > 0 && boton("Abonar", "secundario", () => abonar({ tipo: "venta", ref: v, cliente: v.cliente, saldo: saldoVenta(v) })),
       !v.anulada && v.items.some((i) => i.cantidad > (i.devueltas || 0)) && boton("Devolucion o cambio", "secundario", () => devolver(v)),
+      !v.anulada && esDueno() && boton("Cambiar vendedor", "secundario", () => cambiarVendedor(v)),
+      !v.anulada && boton("Garantia", "secundario", () => editarGarantiaVenta(v)),
       !v.anulada && puede("anular") && boton("Anular", "secundario peligro", () => anularVenta(v))));
 }
 
@@ -321,21 +331,21 @@ function abonar(d) {
 
 // ----- Comisiones: un porcentaje de la ganancia, por persona y por mes -----
 let mesComision = "";
-function lineasComision(mes) {
+function lineasComision(mes) { // sin mes: todas
   const lineas = [];
   for (const v of db.ventas) {
     const cuando = v.fechaPagado || v.fecha;
-    if (v.anulada || (v.fiado && !v.fechaPagado) || fechaLocal(cuando).slice(0, 7) !== mes) continue;
+    if (v.anulada || (v.fiado && !v.fechaPagado) || (mes && fechaLocal(cuando).slice(0, 7) !== mes)) continue;
     v.items.forEach((i, n) => {
       const c = comisionItem(v, i);
       if (!c || c.pct === 0) return; // una pieza vendida sin instalar no da comision
-      lineas.push({ tabla: "ventas", ref: v, fecha: v.fecha, pagada: itemPagado(v, i), texto: i.cantidad + " x " + i.nombre, ...c,
+      lineas.push({ tabla: "ventas", ref: v, mes: fechaLocal(cuando).slice(0, 7), fecha: v.fecha, pagada: itemPagado(v, i), texto: i.cantidad + " x " + i.nombre, ...c,
         ...(i.tecnico ? { persona: i.tecnico, item: n, texto: "Instalacion: " + i.cantidad + " x " + i.nombre } : { persona: v.vendedor || "Sin vendedor" }) });
     });
   }
   for (const o of db.ordenes) {
-    if (o.estado !== "entregado" || !o.tecnico || !o.tecnicoPct || saldoOrden(o) > 0 || fechaLocal(o.fechaPagado || o.fechaEntrega).slice(0, 7) !== mes) continue;
-    lineas.push({ tabla: "ordenes", ref: o, pagada: o.comisionPagada, fecha: o.fechaEntrega, persona: o.tecnico, texto: folio(o) + " " + equipoTexto(o), pct: o.tecnicoPct, ganancia: gananciaOrden(o), comision: comisionOrden(o) });
+    if (o.estado !== "entregado" || !o.tecnico || !o.tecnicoPct || saldoOrden(o) > 0 || (mes && fechaLocal(o.fechaPagado || o.fechaEntrega).slice(0, 7) !== mes)) continue;
+    lineas.push({ tabla: "ordenes", ref: o, mes: fechaLocal(o.fechaPagado || o.fechaEntrega).slice(0, 7), pagada: o.comisionPagada, fecha: o.fechaEntrega, persona: o.tecnico, texto: folio(o) + " " + equipoTexto(o), pct: o.tecnicoPct, ganancia: gananciaOrden(o), comision: comisionOrden(o) });
   }
   return lineas.sort((a, b) => Date.parse(b.fecha) - Date.parse(a.fecha));
 }
@@ -345,9 +355,10 @@ VISTAS.comisiones = {
   dibujar(cont) {
     mesComision = mesComision || fechaLocal().slice(0, 7);
     const mes = h("input", { type: "month", value: mesComision, "aria-label": "Mes" });
-    const caja = h("div", { clase: "lista" });
+    const caja = h("div", { clase: "lista" }), totales = h("div", { clase: "apilado" });
     const pintar = () => {
       const todas = lineasComision(mesComision);
+      rellenar(totales, totalesComision(todas, mesComision));
       const personas = [...new Set([...db.equipo.filter((e) => e.activo !== false).map((e) => e.nombre), ...todas.map((l) => l.persona)])];
       caja.replaceChildren(...personas.map((p) => {
         const suyas = todas.filter((l) => l.persona === p);
@@ -363,21 +374,52 @@ VISTAS.comisiones = {
       if (personas.length === 0) caja.append(h("p", { clase: "vacio" }, "Agrega vendedores y tecnicos en Ajustes, Equipo."));
     };
     mes.addEventListener("change", () => { mesComision = mes.value || fechaLocal().slice(0, 7); pintar(); });
-    agregar(cont, h("div", { clase: "filtros" }, mes),
+    agregar(cont, h("div", { clase: "filtros" }, mes), totales,
       h("p", { clase: "nota" }, "Porcentajes para lo nuevo: tienda " + cfg.comision.telefonos + "% para el vendedor; instalaciones y reparaciones " + cfg.comision.instalacion + "% para el tecnico. Se cambian en Ajustes."), caja);
     pintar();
     return pintar;
   },
 };
 
+// Las instalaciones y reparaciones son del taller; lo demas, de la venta de accesorios
+const delTaller = (l) => l.item !== undefined || l.tabla === "ordenes";
+const nombreMes = (m) => new Date(m + "-15T12:00:00").toLocaleDateString("es-DO", { month: "long", year: "numeric" });
+function totalesComision(lineas, mes) {
+  const suma = (l) => sumar(l, (x) => x.comision);
+  const pagadas = lineas.filter((l) => l.pagada), todas = lineasComision();
+  const enElMes = todas.filter((l) => typeof l.pagada === "string" && l.pagada && fechaLocal(l.pagada).slice(0, 7) === mes);
+  const meses = [...new Set(todas.map((l) => l.mes))].sort().reverse().slice(0, 12);
+  return [
+    h("h2", null, "Comisiones de " + nombreMes(mes)),
+    h("div", { clase: "datos" }, dato("Total del mes", moneda(suma(lineas))), dato("Ya pagado", moneda(suma(pagadas)), "bueno"), dato("Falta por pagar", moneda(r2(suma(lineas) - suma(pagadas))), lineas.length > pagadas.length ? "ambar" : ""),
+      dato("Por ventas", moneda(suma(lineas.filter((l) => !delTaller(l))))), dato("Por reparaciones", moneda(suma(lineas.filter(delTaller))))),
+    h("p", { clase: "nota" }, "Dinero entregado en comisiones durante " + nombreMes(mes) + ": " + moneda(suma(enElMes)) + " (cuenta tambien lo que era de meses anteriores)."),
+    meses.length > 1 && h("details", { clase: "mas-datos" }, h("summary", null, "Total por mes"), h("div", { clase: "cuentas" }, meses.map((m) => { const l = todas.filter((x) => x.mes === m), falta = suma(l.filter((x) => !x.pagada)); return h("p", null, nombreMes(m) + (falta ? " (faltan " + moneda(falta) + ")" : ""), h("b", null, moneda(suma(l)))); }))),
+  ];
+}
+
 // Pregunta con que se paga. Devuelve el metodo, o null si se cancela
 function elegirMetodo(titulo, texto, otras = []) {
   const cual = lista("metodo", metodos(), "efectivo");
   return preguntar(titulo, [h("p", { clase: "texto" }, texto), campo("Se paga con", cual)], [["Pagar", "", () => cual.value], ...otras, ["Cancelar", "secundario", null]]);
 }
+// Cada bolsillo paga lo suyo: la comision de ventas sale de la caja, y la de instalar o reparar del dinero de reparaciones
 async function pagarComision(persona, pendientes, monto) {
-  const como = await elegirMetodo("Pagar " + moneda(monto) + " a " + persona, "De donde sale el dinero?", [["Ya se pago, solo marcar", "secundario", "marcar"]]);
+  const taller = sumar(pendientes.filter(delTaller), (l) => l.comision), venta = r2(monto - taller), t = turnoAbierto();
+  const opciones = [...(taller > 0 && venta > 0 ? [["partes", "Efectivo: " + moneda(venta) + " de la caja y " + moneda(taller) + " de reparaciones"]] : []),
+    ["ventas", "Efectivo de la caja (accesorios)"], ["reparaciones", "Efectivo de reparaciones (aparte)"], ...metodos().filter(([m]) => m !== "efectivo")];
+  const cual = lista("origen", opciones, taller > 0 && venta > 0 ? "partes" : taller > 0 ? "reparaciones" : "ventas");
+  const como = await preguntar("Pagar " + moneda(monto) + " a " + persona, [campo("De donde sale el dinero", cual, t ? "En la caja hay " + moneda(efectivoEsperado(t)) + " en efectivo. Lo que salga de ahi se descuenta solo del cierre." : "La caja no esta abierta."),
+    h("p", { clase: "nota" }, "Por ventas " + moneda(venta) + ", por instalar o reparar " + moneda(taller) + ".")],
+  [["Pagar", "", () => cual.value], ["Ya se pago aparte, solo marcar", "secundario", "marcar"], ["Cancelar", "secundario", null]]);
   if (!como) return;
+  const deUno = como === "ventas" || como === "reparaciones", enEfectivo = deUno || como === "partes";
+  const pago = como !== "marcar" && anotarDinero("comision", -monto, enEfectivo ? "efectivo" : como, "Comision de " + persona, deUno ? { area: como } : { partes: { ventas: venta, reparaciones: taller } });
+  if (pago && enEfectivo) {
+    const sale = r2(-parteCaja(t)(pago));
+    if (!t && sale > 0 && !(await confirmar("La caja no esta abierta: este pago no se descontara de ningun cierre. Lo mejor es abrir la caja primero.", "Pagar igual"))) return;
+    if (t && sale > efectivoEsperado(t) && !(await confirmar("En la caja solo hay " + moneda(efectivoEsperado(t)) + " y se van a sacar " + moneda(sale) + ".", "Pagar igual"))) return;
+  }
   const fecha = ahoraISO();
   const cambios = {};
   // Se marca solo lo de esta persona: en una misma venta puede ganar el vendedor y tambien el tecnico
@@ -391,9 +433,7 @@ async function pagarComision(persona, pendientes, monto) {
     if (l.item === undefined) r.comisionPagada = fecha;
     else r.items = r.items.map((i, n) => (n === l.item ? { ...i, comisionPagada: fecha } : i));
   }
-  // cada bolsillo paga lo suyo: las instalaciones y reparaciones salen del dinero de reparaciones
-  const deTaller = sumar(pendientes.filter((l) => l.item !== undefined || l.tabla === "ordenes"), (l) => l.comision);
-  if (como !== "marcar") cambios.dinero = [anotarDinero("comision", -monto, como, "Comision de " + persona, { partes: { ventas: r2(monto - deTaller), reparaciones: deTaller } })];
+  if (pago) cambios.dinero = [pago];
   await guardar(cambios);
   refrescar();
   mostrarAviso("Comision marcada como pagada");
