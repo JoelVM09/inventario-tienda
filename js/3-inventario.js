@@ -455,6 +455,20 @@ function elegirArticulo({ titulo, filtro = () => true, inventario, detalle }) {
   });
 }
 
+// Elige un articulo que se pueda vender (y cual telefono, si va por IMEI). Devuelve la linea lista, o null
+async function elegirParaVender({ titulo, inventario, filtro = () => true }) {
+  const a = await elegirArticulo({ titulo, inventario, filtro: (x) => x.cantidad > 0 && filtro(x), detalle: (x) => moneda(x.precio) + ", quedan " + x.cantidad });
+  if (!a) return null;
+  let imeis, telefono;
+  if (a.porImei) {
+    const cual = a.imeis.length === 1 ? a.imeis[0].imei : await preguntar("Cual telefono?", h("p", { clase: "nota" }, nombreCompleto(a)), a.imeis.map((i) => [textoTelefono(i), "secundario", i.imei]));
+    if (!cual) return null;
+    imeis = [cual];
+    telefono = a.imeis.find((i) => i.imei === cual);
+  }
+  return { id: a.id, nombre: nombreCompleto(a), cantidad: 1, precio: a.precio, ...(imeis && { imeis, telefono }) };
+}
+
 // Lista de articulos dentro de otro formulario (entrega, cambio de producto): se eligen, se cuentan y dan un total
 function zonaArticulos({ titulo, texto, inventario, filtro = () => true, alCambiar = () => {} }) {
   const lineas = [];
@@ -468,16 +482,9 @@ function zonaArticulos({ titulo, texto, inventario, filtro = () => true, alCambi
     alCambiar(total());
   };
   const poner = async () => {
-    const a = await elegirArticulo({ titulo, inventario, filtro: (x) => x.cantidad > 0 && filtro(x) && !lineas.some((l) => l.id === x.id), detalle: (x) => moneda(x.precio) + ", quedan " + x.cantidad });
-    if (!a) return;
-    let imeis, telefono;
-    if (a.porImei) {
-      const cual = a.imeis.length === 1 ? a.imeis[0].imei : await preguntar("Cual telefono?", h("p", { clase: "nota" }, nombreCompleto(a)), a.imeis.map((i) => [textoTelefono(i), "secundario", i.imei]));
-      if (!cual) return;
-      imeis = [cual];
-      telefono = a.imeis.find((i) => i.imei === cual);
-    }
-    lineas.push({ id: a.id, nombre: nombreCompleto(a), cantidad: 1, precio: a.precio, ...(imeis && { imeis, telefono }) });
+    const l = await elegirParaVender({ titulo, inventario, filtro: (x) => filtro(x) && !lineas.some((y) => y.id === x.id) });
+    if (!l) return;
+    lineas.push(l);
     pintar();
     caja.dispatchEvent(new Event("input", { bubbles: true }));
   };
@@ -632,21 +639,30 @@ function preciosCombos() {
 // En la caja: forro, protector, y el modelo del telefono para encontrar los dos
 const comboElegido = { forro: 100, protector: "normal" };
 function escogerCombo() {
-  const e = comboElegido, puesto = { Cover: "", Protector: "" };
+  const e = comboElegido, puesto = { Cover: "", Protector: "" }, fotos = h("div", { clase: "cat-rejilla" }), tituloFotos = h("h3", null, "Cual es (opcional)");
+  let foto1 = ""; // la foto de la biblioteca que se lleva
+  const pintarFotos = () => {
+    const l = puesto.Cover && texto.value.trim() ? buscarForros(forrosDisponibles().filter((f) => f.articulo === puesto.Cover && f.cantidad > forroEnCarrito(f.id)), texto.value) : [];
+    if (!l.some((f) => f.id === foto1)) foto1 = "";
+    fotos.hidden = tituloFotos.hidden = l.length === 0;
+    if (l.length) listaPorPartes(fotos, l, (f) => h("button", { type: "button", clase: "cat-articulo cat-opcion", data: { forro: f.id }, "aria-pressed": String(foto1 === f.id), "aria-label": "Forro " + detalleForro(f), onclick: () => { foto1 = foto1 === f.id ? "" : f.id; for (const b of fotos.querySelectorAll("[data-forro]")) b.setAttribute("aria-pressed", String(b.dataset.forro === foto1)); } }, marcoForro(f, () => {}), h("small", null, "Codigo " + codigoForro(f))), "", 12);
+  };
   const texto = h("input", { type: "search", placeholder: "Modelo del telefono: iPhone 13, A54", "aria-label": "Modelo del telefono" });
   const cajas = { Cover: h("div", { clase: "lista" }), Protector: h("div", { clase: "lista" }) }, cuenta = h("div", { clase: "total" });
   const libres = (a) => a.cantidad - cantidadEnCarrito(a.id);
   const candidatos = (tipo) => {
-    const clave = claveModelo(texto.value), motivos = new Map(clave ? articulosPara(clave, clave.replace(/ [45]g$/, ""), "accesorios", tipo).map(([a, por]) => [a.id, por]) : []);
-    return db.articulos.filter((a) => tipoArticulo(a) === tipo && !a.porImei && libres(a) > 0 && (tipo === "Cover" ? a.precio === e.forro : esPrivacidad(a) === (e.protector === "privacidad")) && (motivos.has(a.id) || coincide(texto.value, textoArticulo(a))))
-      .sort(porNombre).map((a) => [a, motivos.get(a.id) || ""]);
+    const generales = new Set(db.forros.map((f) => f.articulo)), clave = claveModelo(texto.value), motivos = new Map(clave ? articulosPara(clave, clave.replace(/ [45]g$/, ""), "accesorios", tipo).map(([a, por]) => [a.id, por]) : []);
+    const todos = db.articulos.filter((a) => tipoArticulo(a) === tipo && !a.porImei && libres(a) > 0 && (tipo === "Cover" ? a.precio === e.forro : esPrivacidad(a) === (e.protector === "privacidad"))).sort(porNombre);
+    const suyos = todos.filter((a) => (motivos.has(a.id) || coincide(texto.value, textoArticulo(a)) || (tipo === "Cover" && generales.has(a.id))));
+    // Los generales ("Protector normal") no tienen modelo: salen si no hay uno con ese modelo escrito
+    return suyos.length ? suyos.map((a) => [a, motivos.get(a.id) || ""]) : todos.filter((a) => !a.modelos).map((a) => [a, "No tiene modelo escrito: revisa que le sirva"]);
   };
   const precio = () => { const f = buscar("articulos", puesto.Cover), p = buscar("articulos", puesto.Protector); return f && p ? buscar("combos", idCombo(e.forro, e.protector))?.precio ?? r2(f.precio + p.precio) : null; };
   const poner = boton("Agregar al carrito", "rojo grande", async () => {
     const total = precio();
     if (total === null) return;
     const antes = carrito.lineas.length;
-    await agregarCombo({ nombre: nombreCombo(e.forro, e.protector), precio: total, items: [{ id: puesto.Cover, cantidad: 1 }, { id: puesto.Protector, cantidad: 1 }] });
+    await agregarCombo({ nombre: nombreCombo(e.forro, e.protector), precio: total, items: [{ id: puesto.Cover, cantidad: 1, ...(foto1 ? { forro: foto1 } : {}) }, { id: puesto.Protector, cantidad: 1 }] });
     if (carrito.lineas.length > antes) v.cerrar();
   });
   const pintar = () => {
@@ -657,6 +673,7 @@ function escogerCombo() {
         h("span", null, h("strong", null, nombreCompleto(a)), h("small", null, "Quedan " + libres(a) + (a.ubicacion ? " en " + a.ubicacion : "") + (por ? ". " + por : ""))), h("b", null, moneda(a.precio))),
       tipo === "Cover" ? "No hay forros con precio de $" + e.forro + (texto.value ? " para ese modelo." : ".") : "No hay protectores " + (e.protector === "privacidad" ? "de privacidad" : "normales") + (texto.value ? " para ese modelo." : "."), 6);
     }
+    pintarFotos();
     const total = precio();
     rellenar(cuenta, h("span", null, total === null ? "Escoge el forro y el protector" : "Los dos por"), total !== null && h("strong", null, moneda(total)));
     poner.disabled = total === null;
@@ -664,7 +681,7 @@ function escogerCombo() {
   texto.addEventListener("input", esperar(pintar));
   const v = ventana({ titulo: "Combo forro + protector", ancho: "media", cuerpo: h("div", { clase: "apilado" },
     h("h3", null, "Forro de"), pestanas(forrosCombo().map((f) => [f, "$" + f]), e.forro, (f) => { e.forro = f; pintar(); }), h("h3", null, "Protector"), pestanas([["normal", "Normal"], ["privacidad", "Privacidad"]], e.protector, (p) => { e.protector = p; pintar(); }),
-    texto, h("h3", null, "Cual forro"), cajas.Cover, h("h3", null, "Cual protector"), cajas.Protector, cuenta, poner) });
+    texto, h("h3", null, "Cual forro"), cajas.Cover, tituloFotos, fotos, h("h3", null, "Cual protector"), cajas.Protector, cuenta, poner) });
   pintar();
 }
 

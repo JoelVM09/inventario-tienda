@@ -218,7 +218,7 @@ function campoModelos(valor, ayuda) {
   texto.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); tomar(); } });
   texto.addEventListener("input", () => { if (/[,;]\s*$/.test(texto.value)) tomar(); else anotar(); });
   pintar();
-  const conocidos = [...new Set([...db.compat.flatMap((c) => c.modelos), ...db.articulos.flatMap((a) => separarComas(a.modelos))])].sort((a, b) => a.localeCompare(b, "es", { numeric: true }));
+  const conocidos = [...new Set([...db.compat.flatMap((c) => c.modelos), ...db.articulos.flatMap((a) => separarComas(a.modelos)), ...db.forros.flatMap((f) => separarComas(f.modelos))])].sort((a, b) => a.localeCompare(b, "es", { numeric: true }));
   const nodo = h("div", { clase: "campo" }, h("span", null, "Modelos compatibles"), caja, h("div", { clase: "con-boton" }, texto, boton("Agregar", "secundario", tomar)),
     h("datalist", { id: "modelos-conocidos" }, conocidos.map((m) => h("option", { value: m }))), oculto, ayuda && h("small", null, ayuda));
   return { nodo, poner, vacio: () => oculto.value === "" };
@@ -476,6 +476,8 @@ const esModelo = (modelo, clave) => {
   const m = claveModelo(modelo);
   return m === clave || (/[a-z]/.test(clave) && /\d/.test(clave) && m.endsWith(" " + clave));
 };
+// Lo escrito nombra un modelo ("iphone 11")? Entonces no se enseñan los que solo se parecen ("iPhone 11 Pro Max")
+const nombraModelo = (texto) => /[a-z]/.test(claveModelo(texto)) && /\d/.test(claveModelo(texto));
 // El articulo sirve para ese modelo? Usa el campo "Modelos compatibles"; si esta vacio, mira el nombre.
 // Cuida que "iPhone 11" no encuentre "iPhone 11 Pro Max".
 function sirvePara(a, modelo) {

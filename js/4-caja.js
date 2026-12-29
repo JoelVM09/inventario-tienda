@@ -58,7 +58,7 @@ function zonaDevuelta(total, metodo, textoVacio = "Paga con") {
 
 // Nunca se puede vender mas de lo que hay: corrige el carrito si el stock cambio
 function ajustarCarrito() {
-  const usado = new Map();
+  const usado = new Map(), fotos = new Map();
   const combosRotos = new Set();
   for (const l of carrito.lineas) {
     const a = buscar("articulos", l.id);
@@ -69,6 +69,11 @@ function ajustarCarrito() {
     } else if (l.cantidad > libre) {
       if (l.combo) combosRotos.add(l.combo.grupo);
       l.cantidad = Math.max(0, libre);
+    }
+    if (l.forro) { // la foto que se escogio pudo venderse en otro equipo: queda el forro general, sin foto
+      const f = buscar("forros", l.forro), quedan = f ? f.cantidad - (fotos.get(l.forro) || 0) : 0;
+      if (quedan <= 0) delete l.forro;
+      else { l.cantidad = Math.min(l.cantidad, quedan); fotos.set(l.forro, (fotos.get(l.forro) || 0) + l.cantidad); }
     }
     usado.set(l.id, (usado.get(l.id) || 0) + l.cantidad);
   }
@@ -87,14 +92,14 @@ async function agregarAlCarrito(a, imei) {
   if (a && !seVende(a)) return mostrarAviso("Es un consumible: no se vende en la caja");
   if (!a || a.cantidad - cantidadEnCarrito(a.id) <= 0) return mostrarAviso("No quedan mas unidades");
   if (a.precio === 0 && !(await confirmar('"' + nombreCompleto(a) + '" no tiene ' + nombrePrecio(a.inventario).toLowerCase() + '. Se agregaria en $0.00.', "Agregar igual"))) return;
-  let linea = carrito.lineas.find((l) => l.id === a.id && !l.combo);
+  let linea = carrito.lineas.find((l) => l.id === a.id && !l.combo && !l.forro);
   if (a.porImei) {
     const puestos = new Set(linea?.imeis);
     const libres = a.imeis.map((i) => i.imei).filter((i) => !puestos.has(i)), conDetalle = (i) => textoTelefono(a.imeis.find((x) => x.imei === i));
     const elegido = imei || (libres.length === 1 ? libres[0]
       : await preguntar("Cual telefono?", h("p", { clase: "nota" }, nombreCompleto(a)), libres.map((i) => [conDetalle(i), "secundario", i])));
     if (!elegido || puestos.has(elegido)) return;
-    linea = carrito.lineas.find((l) => l.id === a.id && !l.combo);
+    linea = carrito.lineas.find((l) => l.id === a.id && !l.combo && !l.forro);
     if (!linea) carrito.lineas.push(linea = { id: a.id, cantidad: 0, tipo: "monto", valor: 0, imeis: [] });
     linea.imeis.push(elegido);
     linea.cantidad = linea.imeis.length;
@@ -120,7 +125,7 @@ function agregarCombo(c) {
     const ultimo = n === items.length - 1;
     const precioFijo = Math.max(0, ultimo ? r2(resto / i.cantidad) : r2(suelto ? (a.precio / suelto) * c.precio : 0));
     resto = r2(resto - precioFijo * i.cantidad);
-    carrito.lineas.push({ id: i.id, cantidad: i.cantidad, tipo: "monto", valor: 0, precioFijo, combo: { grupo, nombre: c.nombre } });
+    carrito.lineas.push({ id: i.id, cantidad: i.cantidad, tipo: "monto", valor: 0, precioFijo, combo: { grupo, nombre: c.nombre }, ...(i.forro ? { forro: i.forro } : {}) });
   });
   cambioCarrito();
   refrescar();
@@ -157,7 +162,10 @@ VISTAS.caja = {
       tipos.scrollLeft = lugar;
       const deTipo = tipo ? hay[parteVenta].filter((a) => a.categoria === tipo) : hay[parteVenta];
       const enOtra = busca && hay[parteVenta].length === 0 && Object.keys(hay).find((p) => hay[p].length);
-      rellenar(arriba, parteVenta !== "piezas" && !busca && (!tipo || /cover|funda|forro|case|protector/.test(simple(tipo))) && db.articulos.some((a) => tipoArticulo(a) === "Cover") && h("button", { type: "button", clase: "producto combo", onclick: escogerCombo },
+      const conForros = parteVenta !== "piezas" && !busca && (!tipo || /cover|funda|forro|case/.test(simple(tipo)));
+      rellenar(arriba, conForros && forrosDisponibles().length > 0 && h("button", { type: "button", clase: "producto combo", onclick: escogerForro },
+        h("div", { clase: "mini sin-foto" }, icono("camara")), h("span", null, h("strong", null, "Escoger forro por foto"), h("small", null, "Biblioteca: " + plural(forrosDisponibles().length, "diseño", "diseños")))),
+        parteVenta !== "piezas" && !busca && (!tipo || /cover|funda|forro|case|protector/.test(simple(tipo))) && db.articulos.some((a) => tipoArticulo(a) === "Cover") && h("button", { type: "button", clase: "producto combo", onclick: escogerCombo },
         h("div", { clase: "mini sin-foto" }, icono("mas")), h("span", null, h("strong", null, "Combo forro + protector"), h("small", null, "Forro de $100 a $350, con protector normal o de privacidad"))),
         enOtra && boton("Aqui no hay. Ver " + hay[enOtra].length + " en " + PARTES_VENTA[enOtra], "suave", () => verParte(enOtra)),
         busca && tipo && deTipo.length === 0 && hay[parteVenta].length > 0 && boton("En " + tipo + " no hay. Ver " + hay[parteVenta].length + " en Todo", "suave", () => verTipo("")));
@@ -179,7 +187,7 @@ VISTAS.caja = {
       const nombres = vendedores();
       if (!nombres.includes(carrito.vendedor)) carrito.vendedor = nombres.includes(usuarioNombre()) ? usuarioNombre() : nombres.length === 1 ? nombres[0] : "";
       const guardarCampo = (clave) => (ev) => { carrito[clave] = ev.target.type === "checkbox" ? ev.target.checked : ev.target.value; cambioCarrito(); };
-      const cliente = h("input", { type: "text", maxlength: 60, list: "clientes-caja", value: carrito.cliente, placeholder: "Cliente (opcional)", "aria-label": "Cliente", onchange: (ev) => { guardarCampo("cliente")(ev); if (cfg.puntos.activo) pintarCarrito(); } });
+      const cliente = h("input", { type: "text", maxlength: 60, list: "clientes-caja", value: carrito.cliente, placeholder: "Cliente (opcional)", "aria-label": "Cliente", onchange: (ev) => { const antes = buscarCliente(carrito.cliente); guardarCampo("cliente")(ev); if (cfg.puntos.activo || antes !== buscarCliente(carrito.cliente)) pintarCarrito(); } });
       const vendedor = lista("vendedor", [["", nombres.length ? "Elige el vendedor" : "Sin vendedores"], ...nombres], carrito.vendedor, { "aria-label": "Vendedor", onchange: guardarCampo("vendedor") });
       if (!metodos().some((m) => m[0] === carrito.metodo)) carrito.metodo = "efectivo";
       const metodo = lista("metodo", metodos(), carrito.metodo, { "aria-label": "Forma de pago", onchange: (ev) => { guardarCampo("metodo")(ev); calcular(); } });
@@ -206,6 +214,11 @@ VISTAS.caja = {
               const c = await editarCliente(null, buscarCliente(cliente.value) ? {} : { nombre: cliente.value });
               if (c) { carrito.cliente = c.nombre; cambioCarrito(); pintarCarrito(); }
             })),
+          db.clientes.length > 0 && boton("Buscar cliente registrado", "secundario", async () => {
+            const c = await elegirCliente();
+            if (c) { carrito.cliente = c.nombre; cambioCarrito(); pintarCarrito(); }
+          }, "clientes"),
+          carrito.cliente && buscarCliente(carrito.cliente) && h("p", { clase: "nota" }, "Cliente registrado" + (buscarCliente(carrito.cliente).telefono ? ", " + buscarCliente(carrito.cliente).telefono : "") + "."),
           h("div", { clase: "con-boton" }, vendedor, puede("ajustes") && boton("+", "secundario", async () => {
             const nombre = await pedir("Nuevo vendedor", "Nombre", "", { maxlength: 40 });
             if (!nombre) return;
@@ -261,7 +274,7 @@ VISTAS.caja = {
 
 function filaCarrito(l) {
   const a = buscar("articulos", l.id);
-  const precio = precioLinea(l);
+  const precio = precioLinea(l), diseno = l.forro && buscar("forros", l.forro);
   const cambiar = (n) => {
     if (n > 0 && a.porImei) return agregarAlCarrito(a);
     if (a.porImei) l.imeis.pop();
@@ -285,7 +298,7 @@ function filaCarrito(l) {
   const garantia = h("input", { type: "number", min: 0, step: 1, inputmode: "numeric", value: garantiaLinea(l), "aria-label": "Dias de garantia de " + a.nombre,
     onchange: (ev) => { l.garantiaDias = Math.max(0, Math.round(numero(ev.target.value))); cambioCarrito(); } });
   return h("div", { clase: "linea" },
-    h("div", { clase: "linea-texto" }, h("strong", null, nombreCompleto(a)),
+    h("div", { clase: "linea-texto" }, h("strong", null, nombreCompleto(a)), diseno && h("div", { clase: "linea-forro" }, fotoForro(diseno, "mini"), h("small", null, detalleForro(diseno))),
       h("small", null, l.cantidad + " x " + moneda(precio) + (precio < a.precio ? " (antes " + moneda(a.precio) + ")" : "")),
       l.combo && pastilla("Combo " + l.combo.nombre, "morado"), !l.combo && l.precioFijo !== undefined && pastilla("Precio cotizado", "azul"),
       a.porImei && h("small", null, "IMEI " + l.imeis.map((i) => textoTelefono(a.imeis.find((x) => x.imei === i) || { imei: i })).join(", ")),
@@ -295,7 +308,7 @@ function filaCarrito(l) {
       : h("div", { clase: "linea-abajo" },
         h("div", { clase: "contador" }, h("button", { type: "button", clase: "secundario", "aria-label": "Quitar una unidad", onclick: () => cambiar(-1) }, "\u2212"),
           h("span", null, String(l.cantidad)),
-          h("button", { type: "button", clase: "secundario", "aria-label": "Agregar una unidad", disabled: cantidadEnCarrito(a.id) >= a.cantidad, onclick: () => cambiar(1) }, "+")),
+          h("button", { type: "button", clase: "secundario", "aria-label": "Agregar una unidad", disabled: cantidadEnCarrito(a.id) >= a.cantidad || (diseno && forroEnCarrito(diseno.id) >= diseno.cantidad), onclick: () => cambiar(1) }, "+")),
         valor, tipo),
     h("label", { clase: "linea-garantia" }, "Garantia (dias)", garantia),
     a.inventario === "piezas" && quienInstala(l, a));
@@ -312,6 +325,20 @@ function quienInstala(l, a) {
 
 const buscarCliente = (nombre) => db.clientes.find((c) => simple(c.nombre).trim() === simple(nombre).trim());
 
+// Lo vendido, como queda escrito en la factura. l: { id, cantidad, precio, imeis, tecnico, garantiaDias, combo, forro }
+function itemVendido(l) {
+  const a = buscar("articulos", l.id), instala = a.inventario === "piezas" && tecnicos().includes(l.tecnico);
+  const diseno = l.forro && buscar("forros", l.forro);
+  const dias = l.garantiaDias ?? garantiaDe(a, instala);
+  return {
+    ...(instala ? { tecnico: l.tecnico, comisionPct: cfg.comision.instalacion } : { comisionPct: a.inventario === "piezas" ? 0 : areaArticulo(a) === "celulares" ? cfg.comision.celulares : cfg.comision.telefonos }),
+    ...(areaArticulo(a) === "celulares" ? { area: "celulares" } : {}),
+    id: l.id, nombre: nombreCompleto(a), categoria: a.categoria, inventario: a.inventario, cantidad: l.cantidad, precio: l.precio, precioLista: a.precio,
+    rebaja: r2(Math.max(0, a.precio - l.precio)), costo: a.costo,
+    ...(dias ? { garantiaDias: dias, ...(a.inventario !== "piezas" && !esCelular(a) && { sinDomingos: true }) } : {}), ...(a.porImei ? { imeis: [...l.imeis] } : {}), ...(a.porImei && a.imeis.some((x) => l.imeis.includes(x.imei) && detalleTelefono(x)) ? { telefonos: a.imeis.filter((x) => l.imeis.includes(x.imei)) } : {}), ...(l.combo ? { combo: l.combo.nombre } : {}),
+    ...(diseno ? { forro: diseno.id, detalle: detalleForro(diseno) } : {}),
+  };
+}
 // Arma una venta con todo lo que cambia (stock, factura y dinero) SIN guardarla: asi puede ir junto con una entrega o un cambio, todo o nada.
 // La venta guarda precio, costo, comision y garantia de ESTE momento: cambiar el articulo despues no la altera.
 function armarVenta({ lineas, cliente = "", vendedor = "", metodo = "efectivo", fiado = false, abono = 0, recibido = 0, puntosUsados = 0, extra = {}, stockExtra = [] }) {
@@ -321,24 +348,14 @@ function armarVenta({ lineas, cliente = "", vendedor = "", metodo = "efectivo", 
     id: nuevoId(), fecha, total: sumar(lineas, (l) => l.precio * l.cantidad), inventario: "telefonos", ...conSerie(),
     numero: siguiente("ventas", "numero", (v) => v.inventario !== "piezas"),
     cliente: nombre, clienteId: ficha?.id || "", vendedor, metodo, turnoId: turnoAbierto()?.id || null,
-    items: lineas.map((l) => {
-      const a = buscar("articulos", l.id), instala = a.inventario === "piezas" && tecnicos().includes(l.tecnico);
-      const dias = l.garantiaDias ?? garantiaDe(a, instala);
-      return {
-        ...(instala ? { tecnico: l.tecnico, comisionPct: cfg.comision.instalacion } : { comisionPct: a.inventario === "piezas" ? 0 : areaArticulo(a) === "celulares" ? cfg.comision.celulares : cfg.comision.telefonos }),
-        ...(areaArticulo(a) === "celulares" ? { area: "celulares" } : {}),
-        id: l.id, nombre: nombreCompleto(a), categoria: a.categoria, inventario: a.inventario, cantidad: l.cantidad, precio: l.precio, precioLista: a.precio,
-        rebaja: r2(Math.max(0, a.precio - l.precio)), costo: a.costo,
-        ...(dias ? { garantiaDias: dias, ...(a.inventario !== "piezas" && !esCelular(a) && { sinDomingos: true }) } : {}), ...(a.porImei ? { imeis: [...l.imeis] } : {}), ...(a.porImei && a.imeis.some((x) => l.imeis.includes(x.imei) && detalleTelefono(x)) ? { telefonos: a.imeis.filter((x) => l.imeis.includes(x.imei)) } : {}), ...(l.combo ? { combo: l.combo.nombre } : {}),
-      };
-    }),
+    items: lineas.map(itemVendido),
     ...(cfg.puntos.activo && ficha ? { puntosCada: cfg.puntos.porCada } : {}), ...(puntosUsados ? { puntosUsados } : {}), ...extra,
   };
   if (fiado) { venta.fiado = true; venta.abonos = abono > 0 ? [{ fecha, monto: abono, metodo }] : []; }
   else if (metodo === "efectivo" && recibido >= venta.total && venta.total > 0) Object.assign(venta, { recibido: r2(recibido), devuelta: r2(recibido - venta.total) });
   const m = moverStock([...stockExtra, ...lineas.map((l) => ({ id: l.id, cantidad: -l.cantidad, quitar: l.imeis }))], "Venta " + numeroFactura(venta));
-  const cobrado = fiado ? abono : venta.total;
-  return { venta, cambios: { articulos: m.articulos, movimientos: m.movimientos, ventas: [venta], dinero: cobrado > 0 ? [anotarDinero("venta", cobrado, metodo, "Factura " + numeroFactura(venta), { ref: venta.id })] : [] } };
+  const cobrado = fiado ? abono : venta.total, fotos = bajarForros(lineas, fecha);
+  return { venta, cambios: { articulos: m.articulos, movimientos: m.movimientos, ventas: [venta], ...(fotos.length ? { forros: fotos } : {}), dinero: cobrado > 0 ? [anotarDinero("venta", cobrado, metodo, "Factura " + numeroFactura(venta), { ref: venta.id })] : [] } };
 }
 
 async function finalizarVenta(abonoEscrito, recibido = 0) {
@@ -385,7 +402,7 @@ async function finalizarVenta(abonoEscrito, recibido = 0) {
 // ===== Apertura, cierre, cuadre y gastos =====
 const TIPOS_DINERO = {
   venta: "Venta", abono: "Abono", reparacion: "Reparacion", gasto: "Gasto", devolucion: "Devolucion", anulacion: "Venta anulada",
-  entrada: "Entrada de dinero", retiro: "Retiro de dinero", compra: "Compra a proveedor", comision: "Pago de comision", externo: "Pago a otro taller", traspaso: "Traspaso entre fondos",
+  entrada: "Entrada de dinero", retiro: "Retiro de dinero", compra: "Compra a proveedor", comision: "Pago de comision", externo: "Pago a otro taller", traspaso: "Traspaso entre fondos", correccion: "Correccion de factura",
 };
 const dineroDe = (turno) => db.dinero.filter((d) => d.turnoId === turno.id);
 const porMetodo = (movs, metodo, valor = (d) => d.monto) => sumar(movs.filter((d) => d.metodo === metodo), valor);

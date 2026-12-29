@@ -66,7 +66,8 @@ const accesoriosDeHoy = () => db.ventas.filter((v) => !v.anulada && fechaLocal(v
   .flatMap((v) => v.items.filter((i) => areaItem(v, i) === "ventas").map((i) => ({ v, nombre: i.nombre, cantidad: i.cantidad - (i.devueltas || 0), precio: i.precio }))).filter((x) => x.cantidad > 0);
 function fichaVendidoHoy() {
   const filas = accesoriosDeHoy(), caja = h("div", { clase: "lista" });
-  listaPorPartes(caja, filas, (x) => h("div", { clase: "renglon" }, h("span", null, (x.cantidad > 1 ? x.cantidad + " x " : "") + x.nombre, h("small", null, formatoHora(x.v.fecha) + (x.v.vendedor ? ", " + x.v.vendedor : "") + (x.v.fiado ? ". Fiado" : ""))), h("strong", null, moneda(r2(x.precio * x.cantidad)))),
+  listaPorPartes(caja, filas, (x) => h("div", { clase: "renglon" }, h("span", null, (x.cantidad > 1 ? x.cantidad + " x " : "") + x.nombre, h("small", null, formatoHora(x.v.fecha) + (x.v.vendedor ? ", " + x.v.vendedor : "") + (x.v.fiado ? ". Fiado" : ""))), h("strong", null, moneda(r2(x.precio * x.cantidad))),
+    puede("ventas") && x.v.numero && boton("Factura", "secundario", () => verReciboVenta(x.v)), esDueno() && boton("Editar", "secundario", () => editarFactura(x.v))),
     "Todavia no se han vendido accesorios hoy.", 8);
   return h("section", { clase: "ficha" }, h("h2", null, "Accesorios vendidos hoy"), filas.length > 0 && h("p", { clase: "nota" }, plural(sumar(filas, (x) => x.cantidad), "unidad", "unidades") + ", " + moneda(sumar(filas, (x) => x.precio * x.cantidad))), caja, h("a", { href: "#/ventas" }, "Ver todas las ventas"));
 }
@@ -106,7 +107,7 @@ VISTAS.panel = {
 };
 
 // ----- Menu -----
-const ORDEN_MENU = ["panel", "caja", "inventario", "reparaciones", "garantias", "donantes", "porprobar", "clientes", "espera", "ventas", "cotizaciones", "pendientes", "turno", "compat", "compras", "notas", "reportes", "comisiones", "ajustes"];
+const ORDEN_MENU = ["panel", "caja", "inventario", "forros", "reparaciones", "garantias", "donantes", "porprobar", "clientes", "espera", "ventas", "cotizaciones", "pendientes", "turno", "compat", "compras", "notas", "reportes", "comisiones", "ajustes"];
 const ABAJO = ["panel", "inventario", "caja", "reparaciones"]; // los de la barra del telefono; el resto va en Mas
 const visibles = () => ORDEN_MENU.filter((id) => !VISTAS[id].permiso || puede(VISTAS[id].permiso));
 let vistaActual = { id: "", refrescar: () => {} };

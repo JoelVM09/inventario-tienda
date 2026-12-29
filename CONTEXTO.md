@@ -30,7 +30,7 @@ Base IndexedDB: `vm_movil_bd` sin nube, y `vm_nube_<cuenta>` para cada cuenta qu
 - **Cambios de stock siempre con `moverStock()`**: valida existencias y crea el movimiento.
 - **Todo dinero se anota con `anotarDinero()`** en la tabla `dinero`: de ahi sale el cuadre de caja.
 - La configuracion es `cfg` (valores por defecto en `DEFECTOS`) y se guarda con `guardarConfig()`.
-- Tablas: articulos, ventas, clientes, ordenes, dinero, turnos, movimientos, proveedores, compras, combos, compat, notas, equipo, fotos, espera, suspendidas, cotizaciones, donantes, fijos, precios, plantillas, copias, meta. Una tabla nueva pide: subir `BD_VERSION`, agregarla en `TABLAS`, en `REVISAR` y en el servidor (`private.tablas`, `ver` y `permitido`).
+- Tablas: articulos, ventas, clientes, ordenes, dinero, turnos, movimientos, proveedores, compras, combos, compat, notas, equipo, fotos, espera, suspendidas, cotizaciones, donantes, fijos, precios, plantillas, forros, copias, meta. Una tabla nueva pide: subir `BD_VERSION`, agregarla en `TABLAS`, en `REVISAR` y en el servidor (`private.tablas`, `ver` y `permitido`).
 
 **Migracion:** `migrar()` copia una sola vez `inventario_bd` y `piezas_bd` (version anterior). Esas bases NO se borran. Los id repetidos de piezas llevan `p-` delante.
 
@@ -65,6 +65,9 @@ Base IndexedDB: `vm_movil_bd` sin nube, y `vm_nube_<cuenta>` para cada cuenta qu
 - **Color y GB** van en cada IMEI (`a.imeis`: `{ imei, color, gb }`) y al vender se copian en `telefonos` del articulo vendido. Un precio distinto es otro articulo.
 - **Piezas por probar** (`js/19-por-probar.js`): estan en `donantes` con `prueba: true`, para que un tecnico las pueda probar sin permiso de inventario. Usar `pruebas()`, y excluirlas donde se listen donantes. No son inventario hasta aprobarlas. Comprarlas es un pago `compra`, no gasto; la que sale mala cuenta como gasto calculado (`perdidasPrueba`), que no se guarda en `dinero`. Devuelta al proveedor no cuenta hasta saber que respondio.
 - **Cotizar pantallas** (`js/20-cotizar-pantalla.js`): cotizacion de tipo `pantalla` con `opciones`; no tiene total. Los mensajes estan en `cfg.pantallas` y son lo unico de la app **con acentos y dibujos**, porque van al cliente. Al confirmar, la orden lleva 3 dias de garantia, o 0 si es sin garantia.
+- **Biblioteca de forros** (`js/21-forros.js`, tabla `forros`): una foto es un forro, aparte del inventario. **Nunca crear un articulo por diseño**: cada foto apunta en `articulo` a un forro general ("Forro de 200"), de donde salen el precio y la existencia. Al vender, el item lleva `forro` y `detalle`: baja el general y `bajarForros` quita la foto; anular, devolver o cambiar la devuelve con `volverForros`. Las vendidas se borran solas a los 30 dias. Las fotos van al bucket **publico** `forros` (`<id>.jpg`), no a la base ni al respaldo.
+- **Editar factura** (`js/22-facturas.js`, solo el dueño): conserva numero y fecha. La diferencia se anota HOY en `dinero` con tipo `correccion`, una por area, y en `v.ajustes`; un cierre hecho no cambia. En una fiada solo cambia la deuda, y si habia pagado de mas va un abono negativo. No se edita si ya tiene devoluciones o cambios.
+- **Factura en foto o PDF** (`botonesEnviar`): se dibuja en un lienzo con los datos que `hojaRecibo` deja en `hoja.recibo`. Si cambia el recibo impreso, revisar `dibujarRecibo`.
 - Los movimientos con metodo `interno` (`traspaso`, `fondo`) no son dinero que entra o sale: no cuentan en la caja ni en reportes.
 - `calcularReporte().areas`: la suma de las tres netas siempre es igual a `r.real`.
 - Forma de pago: usar `metodos()` y `nombreMetodo()`. Un banco se guarda como `transf:Popular`.
@@ -93,8 +96,8 @@ Base IndexedDB: `vm_movil_bd` sin nube, y `vm_nube_<cuenta>` para cada cuenta qu
 ## Catalogo publico (catalogo.html)
 
 - Pagina aparte: solo carga `1-util.js` y `catalogo.js`. Nada de lo que use de `1-util.js` puede depender de `db`.
-- "Forros por modelo" (enlace `?ver=forros`) arma marca, modelo y diseños con el campo Modelos compatibles. Cada diseño es un articulo, con una foto.
-- Lo unico que se ve sin cuenta son las funciones `public.catalogo()` y `catalogo_fotos()`, y solo si `cfg.catalogo.activo`. **Nunca agregar ahi costos, cantidades, IMEI, codigos ni datos de personas.**
+- "Forros por modelo" (enlace `?ver=forros`) arma marca, modelo y diseños con el campo Modelos compatibles. Cada diseño es una foto de la biblioteca (tabla `forros`) o un articulo con modelo escrito. Si hay biblioteca, los forros generales no salen ahi.
+- Lo unico que se ve sin cuenta son las funciones `public.catalogo()` y `catalogo_fotos()`, y solo si `cfg.catalogo.activo`. **Nunca agregar ahi costos, cantidades, IMEI, codigos ni datos de personas.** (El codigo de un forro de la biblioteca si va: es para pedirlo.)
 
 ## Compatibilidad
 
@@ -120,6 +123,7 @@ Base IndexedDB: `vm_movil_bd` sin nube, y `vm_nube_<cuenta>` para cada cuenta qu
 
 ## Pendiente
 
+- (Hecho el 29 de diciembre de 2026: `0004_forros.sql` y `0005_fotos_forros.sql` ya estan aplicadas en el proyecto real.) Siempre primero la base y despues GitHub.
 - (Hecho el 26 de diciembre de 2026: `0003_taller_y_ventas.sql` ya esta aplicado en el proyecto real.)
 - Consulta en linea de una reparacion para el cliente, WhatsApp automatico y notificaciones con la app cerrada. Los avisos (abandonados, gastos, espera) solo se ven al abrir el panel.
 

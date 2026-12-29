@@ -17,6 +17,7 @@ function cambiarPagoDeOrigen(d, metodo) {
     return { ventas: [{ ...(metodo === "efectivo" ? v : sinDevuelta), metodo }] };
   }
   if (v && (d.tipo === "venta" || d.tipo === "abono")) return enLista("ventas", v, "abonos", (x) => x.monto);
+  if (v && d.tipo === "correccion") return enLista("ventas", v, v.fiado ? "abonos" : "ajustes", (x) => x.monto);
   if (v && d.tipo === "devolucion") return enLista("ventas", v, "devoluciones", (x) => -x.reembolso);
   if (o && (d.tipo === "reparacion" || d.tipo === "devolucion")) return enLista("ordenes", o, "pagos", (x) => x.monto);
   return {};
@@ -24,7 +25,7 @@ function cambiarPagoDeOrigen(d, metodo) {
 // Lo que le falta a esta persona para cambiar la forma de pago, o "" si puede (la nube revisa lo mismo)
 function faltaParaMetodo(d) {
   const v = d.ref && buscar("ventas", d.ref), o = d.ref && buscar("ordenes", d.ref);
-  if (v && d.tipo === "venta" && !v.fiado && !esDueno()) return "La forma de pago de una venta solo la cambia el dueño.";
+  if (v && (d.tipo === "correccion" || (d.tipo === "venta" && !v.fiado)) && !esDueno()) return "La forma de pago de una venta solo la cambia el dueño.";
   if ((v && !puede("ventas")) || (o && !puede(["reparaciones", "ventas"]))) return "No tienes permiso para cambiar la forma de pago de este documento.";
   return "";
 }

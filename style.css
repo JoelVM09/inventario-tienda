@@ -329,3 +329,12 @@ button.cat-opcion { grid-template-rows: auto auto; justify-content: stretch; ali
 .cat-ruta { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; } .cat-ruta button { width: auto; min-height: 40px; }
 .cat-sirve { color: var(--verde-t); font-weight: 600; } .cat-pie { display: grid; gap: .4rem; } .cat-pie b { font-size: 1.1rem; } .cat-pie .contador button { flex: 1; min-height: 42px; font-size: 1rem; } .cat-pie .contador span { flex: 1; }
 .cat-barra { position: fixed; inset: auto 0 0; z-index: 10; display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .8rem max(1rem, calc((100vw - 1080px) / 2)) calc(.8rem + env(safe-area-inset-bottom, 0px)); border-top: 1px solid var(--linea); background: var(--papel); } .cat-barra b { display: block; font-size: 1.2rem; } .cat-barra button { width: auto; }
+
+/* Biblioteca de forros y editar factura */
+.cat-articulo.elegido, .cat-opcion[aria-pressed="true"] { border-color: var(--azul); box-shadow: inset 0 0 0 1px var(--azul); background: var(--azul-f); }
+.cat-articulo small { display: block; } .cat-opcion strong { font-size: 1.05rem; }
+.linea-forro { display: flex; align-items: center; gap: .5rem; margin: .25rem 0; }
+.quitar-foto { position: relative; padding: 0; min-height: 0; border: 0; background: none; } .quitar-foto b { position: absolute; top: 2px; right: 2px; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: #0b1533; color: #fff; }
+.forro-editar { width: 180px; margin: 0 auto; }
+.factura-fila { flex-wrap: wrap; } .factura-fila > span { flex-basis: 100%; } .factura-fila > label { display: grid; gap: .2rem; flex: none; font-size: .8rem; color: var(--suave); } .factura-fila > button { align-self: end; }
+.factura-fila > select { width: auto; flex: 1; }

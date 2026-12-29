@@ -6,12 +6,12 @@
 
 // ----- Conexion -----
 class ErrorNube extends Error { constructor(texto, estado) { super(texto); this.estado = estado; } } // estado 0 = sin internet
-async function llamarNube(ruta, { metodo = "POST", cuerpo, token, tipo = "application/json", espera = 30000 } = {}) {
+async function llamarNube(ruta, { metodo = "POST", cuerpo, token, tipo = "application/json", espera = 30000, cache } = {}) {
   let r;
   try {
     r = await fetch(NUBE.url + ruta, {
       method: metodo, signal: AbortSignal.timeout(espera), cache: "no-store",
-      headers: { apikey: NUBE.clave, ...(token ? { Authorization: "Bearer " + token } : {}), ...(cuerpo === undefined ? {} : { "Content-Type": tipo }) },
+      headers: { apikey: NUBE.clave, ...(token ? { Authorization: "Bearer " + token } : {}), ...(cuerpo === undefined ? {} : { "Content-Type": tipo }), ...(cache ? { "Cache-Control": cache } : {}) },
       body: cuerpo === undefined ? undefined : cuerpo instanceof Blob ? cuerpo : JSON.stringify(cuerpo),
     });
   } catch { throw new ErrorNube("No hay conexion con la nube.", 0); }
@@ -74,7 +74,7 @@ function diferencia(t, antes, ahora) {
   for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
     if (canon(a[k]) === canon(b[k])) continue;
     if (b[k] === undefined) (op.q ||= []).push(k);
-    else if (t === "articulos" && k === "cantidad" && typeof a[k] === "number") (op.mas ||= {})[k] = b[k] - a[k];
+    else if ((t === "articulos" || t === "forros") && k === "cantidad" && typeof a[k] === "number") (op.mas ||= {})[k] = b[k] - a[k];
     else if (LISTAS_NUBE[t]?.includes(k) && Array.isArray(b[k])) {
       const quedan = (a[k] || []).map(canon);
       const mas = b[k].filter((x) => { const n = quedan.indexOf(canon(x)); if (n >= 0) quedan.splice(n, 1); return n < 0; });

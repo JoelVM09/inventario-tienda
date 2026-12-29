@@ -5,11 +5,11 @@ const BD_LOCAL = "vm_movil_bd"; // la de siempre, sin nube
 const sesion = (() => { try { return JSON.parse(localStorage.getItem("vm_sesion")); } catch { return null; } })();
 const BD_NOMBRE = sesion ? "vm_nube_" + sesion.uid : BD_LOCAL;
 const serieEquipo = () => (sesion && localStorage.getItem("vm_serie")) || ""; // letra de este equipo para numerar
-const BD_VERSION = 2; // sube cuando hay tablas nuevas
+const BD_VERSION = 3; // sube cuando hay tablas nuevas
 // Estas tablas se cargan en memoria al abrir la app
 const TABLAS = ["articulos", "ventas", "clientes", "ordenes", "dinero", "turnos", "movimientos",
   "proveedores", "compras", "combos", "compat", "notas", "equipo",
-  "espera", "suspendidas", "cotizaciones", "donantes", "fijos", "precios", "plantillas"];
+  "espera", "suspendidas", "cotizaciones", "donantes", "fijos", "precios", "plantillas", "forros"];
 // Estas se leen solo cuando hacen falta, porque pesan mas
 const TABLAS_APARTE = ["fotos", "copias", "meta"];
 
@@ -25,7 +25,7 @@ function abrirBD() {
           if (!p.result.objectStoreNames.contains(t)) p.result.createObjectStore(t, { keyPath: "id" });
         }
         // Con la version anterior este equipo pudo saltarse registros de las tablas nuevas: se baja todo otra vez
-        if (sesion && ev.oldVersion === 1) p.transaction.objectStore("meta").put({ id: "nube", rev: 0, firma: null });
+        if (sesion && ev.oldVersion > 0) p.transaction.objectStore("meta").put({ id: "nube", rev: 0, firma: null });
       };
       p.onsuccess = () => {
         p.result.onversionchange = () => p.result.close(); // deja que otra pestaña actualice la base
