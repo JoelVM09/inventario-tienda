@@ -83,7 +83,7 @@ function verReciboVenta(v) {
     datos: [["Cliente", v.cliente || "Consumidor final"], cfg.recibo.mostrarVendedor && v.vendedor && ["Vendedor", v.vendedor], v.metodo && ["Pago", nombreMetodo(v.metodo)],
       v.cambioDe && ["Cambio de la factura", buscar("ventas", v.cambioDe)?.numero ? numeroFactura(buscar("ventas", v.cambioDe)) : "anterior"], v.ordenId && buscar("ordenes", v.ordenId) && ["Con la reparacion", folio(buscar("ordenes", v.ordenId))]],
     filas: v.items.map((i) => [String(i.cantidad),
-      [i.nombre, i.tecnico && h("small", null, "Incluye instalacion"), i.rebaja > 0 && h("small", null, "Rebaja " + moneda(i.rebaja) + " c/u"), i.imeis && h("small", null, "IMEI " + i.imeis.join(", ")),
+      [i.nombre, i.tecnico && h("small", null, "Incluye instalacion"), i.rebaja > 0 && h("small", null, "Rebaja " + moneda(i.rebaja) + " c/u"), i.imeis && h("small", null, "IMEI " + imeisVendidos(i)),
         i.garantiaDias && h("small", null, "Garantia hasta " + formatoDia(garantiaHasta(v, i)))].filter(Boolean).map((x) => (typeof x === "string" ? h("span", null, x) : x)),
       moneda(i.precioLista ?? i.precio), moneda(r2(i.precio * i.cantidad))].map((c) => c)),
     cuentas: [rebajas > 0 && "Subtotal: " + moneda(subtotal), rebajas > 0 && "Rebaja: -" + moneda(rebajas), devuelto(v) > 0 && "Devuelto: -" + moneda(devuelto(v)),
@@ -112,7 +112,7 @@ VISTAS.ventas = {
     const pintar = () => {
       const rango = rangoPeriodo(f.periodo);
       const seleccion = db.ventas.filter((v) => enRango(v.fecha, rango) &&
-        coincide(f.texto, v.cliente || "", v.vendedor || "", v.numero ? numeroFactura(v) : "", v.items.map((i) => i.nombre + " " + (i.imeis || []).join(" ")).join(" ")) &&
+        coincide(f.texto, v.cliente || "", v.vendedor || "", v.numero ? numeroFactura(v) : "", v.items.map((i) => i.nombre + " " + (i.imeis ? imeisVendidos(i) : "")).join(" ")) &&
         (f.ver === "todas" || (f.ver === "garantia" && !v.anulada && v.items.some((i) => garantiaVigente(v, i))) || (f.ver === "fiadas" && saldoVenta(v) > 0) ||
           (f.ver === "devoluciones" && v.devoluciones?.length) || (f.ver === "anuladas" && v.anulada))
       ).sort((a, b) => Date.parse(b.fecha) - Date.parse(a.fecha));
@@ -139,7 +139,7 @@ function fichaVenta(v) {
     h("div", { clase: "ficha-cabeza" }, h("div", null, h("strong", null, v.cliente || "Consumidor final"),
       h("small", null, [v.numero && "Factura " + numeroFactura(v), formatoFecha(v.fecha), v.vendedor, v.metodo && nombreMetodo(v.metodo)].filter(Boolean).join(". "))),
     h("div", { clase: "derecha" }, h("strong", { clase: "monto" }, moneda(netoVenta(v))), g !== null && puede("costos") && h("small", null, "Ganancia " + moneda(g)))),
-    h("ul", null, v.items.map((i) => h("li", null, i.cantidad + " x " + i.nombre + " (" + moneda(i.precio) + ")" + (i.rebaja > 0 ? ", rebaja " + moneda(i.rebaja) : "") + (i.imeis ? ", IMEI " + i.imeis.join(", ") : ""),
+    h("ul", null, v.items.map((i) => h("li", null, i.cantidad + " x " + i.nombre + " (" + moneda(i.precio) + ")" + (i.rebaja > 0 ? ", rebaja " + moneda(i.rebaja) : "") + (i.imeis ? ", IMEI " + imeisVendidos(i) : ""),
       i.tecnico && pastilla("Instalo " + i.tecnico, "azul"), i.devueltas > 0 && pastilla("Devueltas " + i.devueltas, "ambar"), i.cambios > 0 && pastilla("Cambio por garantia " + i.cambios, "ambar"),
       i.garantiaDias && pastilla((garantiaVigente(v, i) ? "Garantia hasta " : "Garantia vencio ") + formatoDia(garantiaHasta(v, i)), garantiaVigente(v, i) ? "verde" : "gris")))),
     (v.historial || []).map((x) => h("small", null, formatoDia(x.fecha) + ": " + x.texto + (x.usuario ? " (" + x.usuario + ")" : ""))),
@@ -172,11 +172,12 @@ async function anularVenta(v) {
     (algunaComisionPagada(v) ? "\nOJO: la comision de esta venta ya se marco como pagada." : ""), "Anular venta", true))) return;
   const nombre = v.numero ? "Factura " + numeroFactura(v) : "Venta del " + formatoDia(v.fecha);
   const m = moverStock(v.items.map((i) => ({
-    id: i.id, nombre: i.nombre, cantidad: i.cantidad - (i.devueltas || 0), poner: (i.imeis || []).filter((x) => !(i.imeisDevueltos || []).includes(x)),
+    id: i.id, nombre: i.nombre, cantidad: i.cantidad - (i.devueltas || 0), poner: (i.imeis || []).filter((x) => !(i.imeisDevueltos || []).includes(x)).map((x) => telefonoVendido(i, x)),
   })).filter((c) => c.cantidad > 0), "Anulada: " + nombre);
   await guardar({
     articulos: m.articulos, movimientos: m.movimientos, ventas: [{ ...v, anulada: true, fechaAnulacion: ahoraISO() }],
-    dinero: pagos.map(([metodo, n]) => anotarDinero("anulacion", -n, metodo, nombre, { ref: v.id })),
+    // lo ya devuelto salio de su area; ahora sale lo que quedaba de cada una
+    dinero: pagos.map(([metodo, n]) => anotarDinero("anulacion", -n, metodo, nombre, { ref: v.id, partes: pesosItems(v, v.items.map((i) => ({ i, cant: i.cantidad - (i.devueltas || 0) }))) })),
   });
   refrescar();
   if (m.faltantes.length) await avisar("Venta anulada. Estos articulos ya no existen y no se pudo devolver su stock: " + m.faltantes.join(", ") + ".");
@@ -192,7 +193,7 @@ function devolver(v) {
     const libres = (i.imeis || []).filter((x) => !(i.imeisDevueltos || []).includes(x));
     return h("div", { clase: "renglon" }, h("span", null, i.nombre, h("small", null, "Compro " + quedan + " a " + moneda(i.precio) +
       (i.garantiaDias ? (garantiaVigente(v, i) ? ". En garantia hasta " : ". Garantia vencida el ") + formatoDia(garantiaHasta(v, i)) : ". Sin garantia registrada"))),
-      i.imeis ? lista("imei" + n, [["", "No devuelve"], ...libres.map((x) => [x, x])], "", { "aria-label": "IMEI que devuelve" })
+      i.imeis ? lista("imei" + n, [["", "No devuelve"], ...libres.map((x) => [x, textoTelefono(telefonoVendido(i, x))])], "", { "aria-label": "IMEI que devuelve" })
         : entradaEntero("n" + n, 0, { max: quedan, "aria-label": "Cantidad que devuelve de " + i.nombre }));
   });
   const accion = lista("accion", [["dinero", "Devolver el dinero"], ["cambio", "Cambiar por otro igual (garantia)"], ...(puede("caja") ? [["otro", "Cambiar por un producto diferente"]] : [])]);
@@ -232,7 +233,7 @@ function devolver(v) {
         } else {
           i.devueltas = (i.devueltas || 0) + cant;
           if (imei) i.imeisDevueltos = [...(i.imeisDevueltos || []), imei];
-          if (d.alStock) { i.alStock = (i.alStock || 0) + cant; stock.push({ id: i.id, nombre: i.nombre, cantidad: cant, poner: imei ? [imei] : [] }); }
+          if (d.alStock) { i.alStock = (i.alStock || 0) + cant; stock.push({ id: i.id, nombre: i.nombre, cantidad: cant, poner: imei ? [telefonoVendido(i, imei)] : [] }); }
         }
       }
       const nombre = v.numero ? "Factura " + numeroFactura(v) : "Venta del " + formatoDia(v.fecha);
@@ -250,7 +251,7 @@ function devolver(v) {
         const reembolso = Math.max(0, r2(pagado - (netoVenta(v) - monto)));
         nueva.devoluciones = [...(v.devoluciones || []), { fecha: ahoraISO(), monto, reembolso, metodo: d.metodo, motivo: d.motivo, detalle }];
         if (v.fiado && !v.fechaPagado && saldoVenta(nueva) === 0) nueva.fechaPagado = ahoraISO();
-        if (reembolso > 0) dinero.push(anotarDinero("devolucion", -reembolso, d.metodo, nombre + ": " + d.motivo, { ref: v.id }));
+        if (reembolso > 0) dinero.push(anotarDinero("devolucion", -reembolso, d.metodo, nombre + ": " + d.motivo, { ref: v.id, partes: pesosItems(v, cuales) })); // sale del area de lo que devolvio
         if (!(await confirmar(reembolso > 0 ? "Devuelve al cliente " + moneda(reembolso) + " (" + nombreMetodo(d.metodo) + ")." : "No hay que devolver dinero: baja lo que el cliente debe.", "Registrar"))) return false;
       }
       await guardar({ articulos: m.articulos, movimientos: m.movimientos, ventas: [nueva], dinero });
@@ -273,7 +274,7 @@ async function cambiarPorOtro({ v, items, stock, cuales, d, nombre, lineas }) {
   if (!(await confirmar(dif > 0 ? "El cliente paga la diferencia: " + moneda(dif) + " (" + nombreMetodo(d.metodo) + ")." : dif < 0 ? "Se le devuelven al cliente " + moneda(-dif) + " (" + nombreMetodo(d.metodo) + ")." : "Los dos valen lo mismo: no hay que cobrar ni devolver.", "Registrar cambio"))) return false;
   const texto = "Cambio por " + venta.items.map((i) => i.cantidad + " x " + i.nombre).join(", ") + " (factura " + numeroFactura(venta) + ")";
   const vieja = { ...v, items, devoluciones: [...(v.devoluciones || []), { fecha: ahoraISO(), monto: credito, reembolso: credito, metodo: d.metodo, motivo: d.motivo, detalle }], historial: [...(v.historial || []), { fecha: ahoraISO(), texto: texto + ". " + d.motivo }] };
-  await guardar({ ...cambios, ventas: [vieja, venta], dinero: [anotarDinero("devolucion", -credito, d.metodo, nombre + ": cambio de producto", { ref: v.id }), ...cambios.dinero] });
+  await guardar({ ...cambios, ventas: [vieja, venta], dinero: [anotarDinero("devolucion", -credito, d.metodo, nombre + ": cambio de producto", { ref: v.id, partes: pesosItems(v, cuales) }), ...cambios.dinero] });
   refrescar();
   mostrarAviso("Cambio registrado");
   if (algunaComisionPagada(v)) await avisar("La comision de la venta anterior ya estaba pagada. Revisa si debes descontarla.");
@@ -339,7 +340,7 @@ function lineasComision(mes) { // sin mes: todas
     v.items.forEach((i, n) => {
       const c = comisionItem(v, i);
       if (!c || c.pct === 0) return; // una pieza vendida sin instalar no da comision
-      lineas.push({ tabla: "ventas", ref: v, mes: fechaLocal(cuando).slice(0, 7), fecha: v.fecha, pagada: itemPagado(v, i), texto: i.cantidad + " x " + i.nombre, ...c,
+      lineas.push({ tabla: "ventas", ref: v, area: areaItem(v, i), mes: fechaLocal(cuando).slice(0, 7), fecha: v.fecha, pagada: itemPagado(v, i), texto: i.cantidad + " x " + i.nombre, ...c,
         ...(i.tecnico ? { persona: i.tecnico, item: n, texto: "Instalacion: " + i.cantidad + " x " + i.nombre } : { persona: v.vendedor || "Sin vendedor" }) });
     });
   }
@@ -375,14 +376,16 @@ VISTAS.comisiones = {
     };
     mes.addEventListener("change", () => { mesComision = mes.value || fechaLocal().slice(0, 7); pintar(); });
     agregar(cont, h("div", { clase: "filtros" }, mes), totales,
-      h("p", { clase: "nota" }, "Porcentajes para lo nuevo: tienda " + cfg.comision.telefonos + "% para el vendedor; instalaciones y reparaciones " + cfg.comision.instalacion + "% para el tecnico. Se cambian en Ajustes."), caja);
+      h("p", { clase: "nota" }, "Porcentajes para lo nuevo: accesorios " + cfg.comision.telefonos + "% y telefonos " + cfg.comision.celulares + "% para el vendedor; instalaciones y reparaciones " + cfg.comision.instalacion + "% para el tecnico. Se cambian en Ajustes."), caja);
     pintar();
     return pintar;
   },
 };
 
-// Las instalaciones y reparaciones son del taller; lo demas, de la venta de accesorios
+// Las instalaciones y reparaciones son del taller; los telefonos llevan su cuenta, y lo demas es de la venta de accesorios
 const delTaller = (l) => l.item !== undefined || l.tabla === "ordenes";
+const deTelefonos = (l) => !delTaller(l) && l.area === "celulares";
+const deAccesorios = (l) => !delTaller(l) && !deTelefonos(l);
 const nombreMes = (m) => new Date(m + "-15T12:00:00").toLocaleDateString("es-DO", { month: "long", year: "numeric" });
 function totalesComision(lineas, mes) {
   const suma = (l) => sumar(l, (x) => x.comision);
@@ -392,7 +395,7 @@ function totalesComision(lineas, mes) {
   return [
     h("h2", null, "Comisiones de " + nombreMes(mes)),
     h("div", { clase: "datos" }, dato("Total del mes", moneda(suma(lineas))), dato("Ya pagado", moneda(suma(pagadas)), "bueno"), dato("Falta por pagar", moneda(r2(suma(lineas) - suma(pagadas))), lineas.length > pagadas.length ? "ambar" : ""),
-      dato("Por ventas", moneda(suma(lineas.filter((l) => !delTaller(l))))), dato("Por reparaciones", moneda(suma(lineas.filter(delTaller))))),
+      dato("Por ventas", moneda(suma(lineas.filter(deAccesorios)))), dato("Por telefonos", moneda(suma(lineas.filter(deTelefonos)))), dato("Por reparaciones", moneda(suma(lineas.filter(delTaller))))),
     h("p", { clase: "nota" }, "Dinero entregado en comisiones durante " + nombreMes(mes) + ": " + moneda(suma(enElMes)) + " (cuenta tambien lo que era de meses anteriores)."),
     meses.length > 1 && h("details", { clase: "mas-datos" }, h("summary", null, "Total por mes"), h("div", { clase: "cuentas" }, meses.map((m) => { const l = todas.filter((x) => x.mes === m), falta = suma(l.filter((x) => !x.pagada)); return h("p", null, nombreMes(m) + (falta ? " (faltan " + moneda(falta) + ")" : ""), h("b", null, moneda(suma(l)))); }))),
   ];
@@ -403,18 +406,20 @@ function elegirMetodo(titulo, texto, otras = []) {
   const cual = lista("metodo", metodos(), "efectivo");
   return preguntar(titulo, [h("p", { clase: "texto" }, texto), campo("Se paga con", cual)], [["Pagar", "", () => cual.value], ...otras, ["Cancelar", "secundario", null]]);
 }
-// Cada bolsillo paga lo suyo: la comision de ventas sale de la caja, y la de instalar o reparar del dinero de reparaciones
+// Cada bolsillo paga lo suyo: la comision de accesorios sale de la caja, la de telefonos de su dinero, y la de instalar o reparar del de reparaciones
 async function pagarComision(persona, pendientes, monto) {
-  const taller = sumar(pendientes.filter(delTaller), (l) => l.comision), venta = r2(monto - taller), t = turnoAbierto();
-  const opciones = [...(taller > 0 && venta > 0 ? [["partes", "Efectivo: " + moneda(venta) + " de la caja y " + moneda(taller) + " de reparaciones"]] : []),
-    ["ventas", "Efectivo de la caja (accesorios)"], ["reparaciones", "Efectivo de reparaciones (aparte)"], ...metodos().filter(([m]) => m !== "efectivo")];
-  const cual = lista("origen", opciones, taller > 0 && venta > 0 ? "partes" : taller > 0 ? "reparaciones" : "ventas");
+  const suma = (cuales) => sumar(pendientes.filter(cuales), (l) => l.comision), taller = suma(delTaller), telefonos = suma(deTelefonos), venta = r2(monto - taller - telefonos), t = turnoAbierto();
+  const partes = { ventas: venta, celulares: telefonos, reparaciones: taller }, con = Object.keys(partes).filter((a) => partes[a] > 0);
+  const donde = { ventas: "de la caja", celulares: "de telefonos", reparaciones: "de reparaciones" };
+  const opciones = [...(con.length > 1 ? [["partes", "Efectivo: " + con.map((a) => moneda(partes[a]) + " " + donde[a]).join(con.length > 2 ? ", " : " y ")]] : []),
+    ["ventas", "Efectivo de la caja (accesorios)"], ["celulares", "Efectivo de telefonos (aparte)"], ["reparaciones", "Efectivo de reparaciones (aparte)"], ...metodos().filter(([m]) => m !== "efectivo")];
+  const cual = lista("origen", opciones, con.length > 1 ? "partes" : con[0] || "ventas");
   const como = await preguntar("Pagar " + moneda(monto) + " a " + persona, [campo("De donde sale el dinero", cual, t ? "En la caja hay " + moneda(efectivoEsperado(t)) + " en efectivo. Lo que salga de ahi se descuenta solo del cierre." : "La caja no esta abierta."),
-    h("p", { clase: "nota" }, "Por ventas " + moneda(venta) + ", por instalar o reparar " + moneda(taller) + ".")],
+    h("p", { clase: "nota" }, "Por ventas " + moneda(venta) + ", por telefonos " + moneda(telefonos) + ", por instalar o reparar " + moneda(taller) + ".")],
   [["Pagar", "", () => cual.value], ["Ya se pago aparte, solo marcar", "secundario", "marcar"], ["Cancelar", "secundario", null]]);
   if (!como) return;
-  const deUno = como === "ventas" || como === "reparaciones", enEfectivo = deUno || como === "partes";
-  const pago = como !== "marcar" && anotarDinero("comision", -monto, enEfectivo ? "efectivo" : como, "Comision de " + persona, deUno ? { area: como } : { partes: { ventas: venta, reparaciones: taller } });
+  const deUno = como in partes, enEfectivo = deUno || como === "partes";
+  const pago = como !== "marcar" && anotarDinero("comision", -monto, enEfectivo ? "efectivo" : como, "Comision de " + persona, deUno ? { area: como } : { partes });
   if (pago && enEfectivo) {
     const sale = r2(-parteCaja(t)(pago));
     if (!t && sale > 0 && !(await confirmar("La caja no esta abierta: este pago no se descontara de ningun cierre. Lo mejor es abrir la caja primero.", "Pagar igual"))) return;

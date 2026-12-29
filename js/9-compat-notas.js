@@ -149,7 +149,12 @@ VISTAS.compat = {
     const caja = h("div", { clase: "apilado" });
     const clases = h("div");
     const pintarClases = () => clases.replaceChildren(pestanas([["todos", "Todo"], ...SECCIONES_COMPAT[f.seccion].tipos.filter((t) => t !== "Otro").map((t) => [t, t]), ["descartado", "No sirve"]], f.tipo, (v) => { f.tipo = v; pintar(); }));
+    // Paginas, como en Inventario: al cambiar un filtro se vuelve a la primera; al guardar algo se queda en la misma
+    const paginas = { tienes: { pagina: 0 }, grupos: { pagina: 0 }, piezas: { pagina: 0 } };
+    let vistos = "";
     const pintar = () => {
+      const filtros = JSON.stringify(f);
+      if (filtros !== vistos) { vistos = filtros; for (const p of Object.values(paginas)) p.pagina = 0; }
       const enPiezas = f.seccion === "piezas";
       modelos.replaceChildren(...[...new Set([...db.compat.flatMap((c) => c.modelos), ...db.articulos.flatMap((a) => separarComas(a.modelos))])].sort((a, b) => a.localeCompare(b, "es", { numeric: true })).map((m) => h("option", { value: m })));
       const clave = claveModelo(f.texto);
@@ -166,17 +171,17 @@ VISTAS.compat = {
       const seguro = (c) => !!(c.verificado || c.deInventario);
       grupos.sort((a, b) => exacto(b) - exacto(a) || seguro(b) - seguro(a) || a.modelos[0].localeCompare(b.modelos[0], "es", { numeric: true }) || a.tipo.localeCompare(b.tipo));
 
-      const listaTienes = h("div", { clase: "lista" });
-      const listaGrupos = h("div", { clase: "rejilla" });
-      const listaPiezas = h("div", { clase: "lista" });
+      const listaTienes = h("div", { clase: "lista con-paginas" });
+      const listaGrupos = h("div", { clase: "rejilla con-paginas" });
+      const listaPiezas = h("div", { clase: "lista con-paginas" });
       rellenar(caja, clave && !descartados && [h("h2", null, "En tu inventario"), listaTienes],
         h("h2", null, descartados ? "Probados y no sirven" : enPiezas ? "Piezas compatibles entre modelos" : "Modelos que comparten"), listaGrupos,
         enPiezas && !clave && !descartados && [h("h2", null, "Tus piezas para un solo modelo"), listaPiezas]);
-      if (clave && !descartados) listaPorPartes(listaTienes, articulosPara(clave, corta, f.seccion, f.tipo), ([a, por]) => renglonCompat(a, por),
-        "No tienes articulos registrados para ese modelo. Escribe los modelos en cada articulo para que aparezcan aqui.");
-      if (enPiezas && !clave && !descartados) listaPorPartes(listaPiezas, db.articulos.filter((a) => a.inventario === "piezas" && separarComas(a.modelos).length === 1 && (f.tipo === "todos" || tipoArticulo(a) === f.tipo)).sort(porNombre),
-        (a) => renglonCompat(a, a.modelos), "Escribe los modelos en Inventario, Piezas, al editar cada una. Las que sirven para varios salen arriba, en su grupo.", 20);
-      listaPorPartes(listaGrupos, grupos, (c) => h("article", { clase: "ficha" },
+      if (clave && !descartados) listaPorPaginas(listaTienes, articulosPara(clave, corta, f.seccion, f.tipo), ([a, por]) => renglonCompat(a, por),
+        "No tienes articulos registrados para ese modelo. Escribe los modelos en cada articulo para que aparezcan aqui.", paginas.tienes);
+      if (enPiezas && !clave && !descartados) listaPorPaginas(listaPiezas, db.articulos.filter((a) => a.inventario === "piezas" && separarComas(a.modelos).length === 1 && (f.tipo === "todos" || tipoArticulo(a) === f.tipo)).sort(porNombre),
+        (a) => renglonCompat(a, a.modelos), "Escribe los modelos en Inventario, Piezas, al editar cada una. Las que sirven para varios salen arriba, en su grupo.", paginas.piezas);
+      listaPorPaginas(listaGrupos, grupos, (c) => h("article", { clase: "ficha" },
         h("div", { clase: "ficha-cabeza" }, h("strong", null, c.tipo), c.deInventario ? pastilla("Segun tu inventario", "azul") : pastilla(c.descartado ? "No sirve" : c.verificado ? "Verificado" : "Sin verificar", c.descartado ? "rojo" : c.verificado ? "verde" : "ambar")),
         h("p", { clase: "pastillas" }, c.modelos.map((m) => pastilla(m, clave && (esModelo(m, clave) || esModelo(m, corta)) ? "azul" : ""))),
         c.fuentes && !c.verificado && !c.descartado && h("small", null, c.fuentes > 1 ? "Lo dicen dos fuentes o mas." : "Lo dice una sola fuente."), c.nota && h("small", null, c.nota),
@@ -187,7 +192,7 @@ VISTAS.compat = {
           !c.verificado && !c.descartado && boton("No sirve", "secundario peligro", async () => { await noSirve(c); pintar(); }), boton("Editar", "secundario", () => editarCompat(c)), boton("Eliminar", "secundario peligro", () => eliminarCompat(c)))),
       descartados && !clave ? "Aqui quedan los que probaste y no sirvieron." : clave ? "Ningun grupo coincide."
         : enPiezas ? "Todavia no hay grupos de piezas. Agrega uno con los modelos que usan la misma pantalla, bateria u otra pieza."
-          : "Todavia no hay grupos. Carga la lista sugerida o crea uno con los modelos que comparten cover o protector.");
+          : "Todavia no hay grupos. Carga la lista sugerida o crea uno con los modelos que comparten cover o protector.", paginas.grupos);
       const n = enPiezas ? 0 : compatPorCargar().length;
       cargar.hidden = n === 0;
       cargar.textContent = "Cargar lista sugerida (" + n + ")";

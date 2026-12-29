@@ -142,12 +142,12 @@ VISTAS.donantes = {
     const f = filtroDonantes;
     const texto = h("input", { type: "search", value: f.texto, placeholder: "Buscar por equipo o pieza: A32, IC de carga", "aria-label": "Buscar donante" });
     const caja = h("div", { clase: "rejilla" });
-    const pintar = () => listaPorPartes(caja, db.donantes.filter((d) => (f.ver === "todos" || (quedanPartes(d).length > 0) === (f.ver === "con")) && coincide(f.texto, d.nombre, d.modelos || "", ...quedanPartes(d).map((p) => p.nombre))).sort((a, b) => Date.parse(b.fecha) - Date.parse(a.fecha)), (d) =>
+    const pintar = () => listaPorPartes(caja, db.donantes.filter((d) => !d.prueba && (f.ver === "todos" || (quedanPartes(d).length > 0) === (f.ver === "con")) && coincide(f.texto, d.nombre, d.modelos || "", ...quedanPartes(d).map((p) => p.nombre))).sort((a, b) => Date.parse(b.fecha) - Date.parse(a.fecha)), (d) =>
       h("article", { clase: "ficha" }, h("div", { clase: "ficha-cabeza" }, h("div", null, h("strong", null, d.nombre), h("small", null, [d.codigo, d.lugar && "Esta en " + d.lugar, formatoDia(d.fecha), puede("costos") && d.costo > 0 && "Costo " + moneda(d.costo)].filter(Boolean).join(". "))), pastilla(quedanPartes(d).length + " de " + d.partes.length, quedanPartes(d).length ? "verde" : "gris")),
         d.nota && h("p", { clase: "comentario" }, d.nota),
         h("div", { clase: "partes" }, d.partes.map((p) => h("button", { type: "button", clase: "parte " + ESTADOS_PARTE[p.estado][1], title: p.detalle || "", onclick: () => tocarParte(d, p) }, p.nombre + (p.estado === "disponible" ? "" : " (" + ESTADOS_PARTE[p.estado][0].toLowerCase() + ")")))),
         h("div", { clase: "acciones" }, boton("Historial", "secundario", () => historialDonante(d)), boton("Editar", "secundario", () => editarDonante(d)))),
-      db.donantes.length === 0 ? "Todavia no hay donantes. Registra un telefono o placa muerta y marca que piezas trae." : "Ningun donante coincide.");
+      !db.donantes.some((d) => !d.prueba) ? "Todavia no hay donantes. Registra un telefono o placa muerta y marca que piezas trae." : "Ningun donante coincide.");
     texto.addEventListener("input", esperar(() => { f.texto = texto.value; pintar(); }));
     agregar(cont, h("div", { clase: "acciones-vista" }, boton("+ Nuevo donante", "", () => editarDonante())), pestanas([["con", "Con piezas"], ["sin", "Sin piezas"], ["todos", "Todos"]], f.ver, (v) => { f.ver = v; pintar(); }),
       h("div", { clase: "buscar" }, texto), h("p", { clase: "nota" }, "Toca una pieza para anotar que la sacaste, usarla en una reparacion o pasarla al inventario."), caja);
@@ -188,10 +188,12 @@ async function tocarParte(d, p) {
     if (p.ordenId || p.articuloId) return avisar(p.nombre + ": " + p.detalle + "." + (p.ordenId ? " Para devolverla, quitala de esa orden." : ""));
     return (await confirmar(p.nombre + ": " + (p.detalle || ESTADOS_PARTE[p.estado][0]) + ".\nVolver a marcarla como disponible?", "Disponible")) && mover("disponible", "");
   }
-  const que = await preguntar(p.nombre + " de " + d.nombre, h("p", { clase: "texto" }, "Que paso con esta pieza?"), [...(puede("reparaciones") ? [["Usarla en una reparacion", "", "orden"]] : []), ...(puede("editar") ? [["Pasarla al inventario de piezas", "secundario", "inventario"]] : []),
+  const que = await preguntar(p.nombre + " de " + d.nombre, h("p", { clase: "texto" }, "Que paso con esta pieza?"), [...(puede("reparaciones") ? [["Usarla en una reparacion", "", "orden"]] : []), ...(puede("editar") ? [["Pasarla al inventario de piezas", "secundario", "inventario"]] : []), ["No se si sirve: dejarla por probar", "secundario", "probar"],
     ["Solo anotar que se saco", "secundario", "sacada"], ["No sirve", "secundario peligro", "mala"], ["Cancelar", "secundario", null]]);
   if (que === "sacada" || que === "mala") { const t = await pedir(que === "mala" ? "No sirve" : "Se saco", "Nota", "", { maxlength: 120 }); if (t !== null) mover(que, t); }
   if (que === "inventario") parteAlInventario(d, p);
+  if (que === "probar") editarPrueba(null, { origen: "donante", nombre: p.nombre + " " + d.nombre, costo: 0, nota: "Donante " + d.nombre, lugar: d.lugar || "" },
+    () => { const x = buscar("donantes", d.id); return x?.partes.find((y) => y.id === p.id)?.estado === "disponible" ? conParte(x, p.id, { estado: "sacada", detalle: "Paso a Piezas por probar", fecha: ahoraISO(), usuario: usuarioNombre() }) : null; });
   if (que === "orden") {
     const abiertas = db.ordenes.filter(enTaller).sort((a, b) => Date.parse(b.fecha) - Date.parse(a.fecha));
     if (abiertas.length === 0) return avisar("No hay equipos en el taller.");
@@ -222,7 +224,7 @@ function parteAlInventario(d, p) {
   });
 }
 async function usarDonante(o) {
-  const opciones = db.donantes.flatMap((d) => quedanPartes(d).map((p) => ({ d, p }))).sort((a, b) => (simple(b.d.nombre).includes(simple(o.modelo)) ? 1 : 0) - (simple(a.d.nombre).includes(simple(o.modelo)) ? 1 : 0) || a.d.nombre.localeCompare(b.d.nombre, "es"));
+  const opciones = db.donantes.filter((d) => !d.prueba).flatMap((d) => quedanPartes(d).map((p) => ({ d, p }))).sort((a, b) => (simple(b.d.nombre).includes(simple(o.modelo)) ? 1 : 0) - (simple(a.d.nombre).includes(simple(o.modelo)) ? 1 : 0) || a.d.nombre.localeCompare(b.d.nombre, "es"));
   if (opciones.length === 0) return avisar("No hay donantes con piezas disponibles. Registralos en Donantes.");
   const texto = h("input", { type: "search", placeholder: "Buscar pieza o equipo", "aria-label": "Buscar pieza" }), caja = h("div", { clase: "lista" });
   const pintar = () => listaPorPartes(caja, opciones.filter(({ d, p }) => coincide(texto.value, d.nombre, p.nombre)), ({ d, p }) => h("button", { type: "button", clase: "fila-elegir", onclick: () => { v.cerrar(); ponerDeDonante(o, d, p); } }, h("span", null, h("strong", null, p.nombre), h("small", null, d.nombre + (d.lugar ? ", " + d.lugar : "")))), "Ninguna pieza coincide.", 25);

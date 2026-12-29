@@ -43,12 +43,12 @@ Base IndexedDB: `vm_movil_bd` sin nube, y `vm_nube_<cuenta>` para cada cuenta qu
 - Una devolucion que vuelve al stock no cuesta; una unidad dañada si cuenta como perdida. En fiados, primero baja la deuda.
 - Ventas sin costo guardado: ganancia `null`. No se inventa.
 - Reparaciones: `precio` es el total al cliente; ganancia = precio menos piezas y menos lo que cobran otros talleres. Cuentan el dia que se entregan.
-- Comision: el vendedor gana 40% de la ganancia en Tienda. El tecnico gana 50% (`cfg.comision.instalacion`) de la ganancia de cada pieza que instala y de cada reparacion. Lo fiado y las reparaciones cuentan al terminar de pagarse.
+- Comision: el vendedor gana 40% de la ganancia en accesorios (`cfg.comision.telefonos`, nombre viejo) y 20% en telefonos (`cfg.comision.celulares`). El tecnico gana 50% (`cfg.comision.instalacion`) de la ganancia de cada pieza que instala y de cada reparacion. Lo fiado y las reparaciones cuentan al terminar de pagarse.
 - El precio de una pieza es **con instalacion**. En la caja hay que elegir quien la instala; el articulo vendido guarda `tecnico` y `comisionPct`. Con "Sin instalacion" no da comision a nadie.
 - La comision del vendedor se marca pagada en la venta (`comisionPagada`); la del tecnico, en el articulo vendido. Usar `itemPagado` y `algunaComisionPagada`.
 - Las ventas de piezas hechas antes de diciembre de 2026 conservan la comision del vendedor. Una reparacion abierta con 0% toma el porcentaje actual al entregarse.
 - **Consumibles** (estaño, flux, pinzas...) son articulos con `inventario: "consumibles"`: no se venden, no entran en compras, combos ni reparaciones (`seVende(a)`). Su compra se puede anotar como gasto, y solo asi baja la ganancia.
-- **La caja cuenta solo el efectivo de accesorios y lo general** (`parteCaja`); el de reparaciones y piezas va aparte y no entra en apertura ni cierre. En una factura mixta cada parte va a su lado. Un turno sin `soloVentas` es de antes de este cambio y se cierra con todo junto.
+- **La caja cuenta solo el efectivo de accesorios y lo general** (`parteCaja`); el de telefonos y el de reparaciones van aparte (`fueraDeCaja`) y no entran en apertura ni cierre. En una factura mixta cada parte va a su lado. Un turno se cierra como se abrio: sin `soloVentas` cuenta todo junto, y sin `sinCelulares` todavia cuenta los telefonos.
 - La caja se abre con un toque usando lo contado en el ultimo cierre (si ese cierre ya era solo de accesorios), y se cierra con un toque si cuadra.
 - **Corregir movimientos** (`editarMovimiento`): monto solo en gasto, entrada y retiro; los demas salen de su documento. La forma de pago cambia tambien en la venta u orden. De una caja cerrada solo se cambia el detalle. Cada cambio queda en `ediciones`.
 - Pagar una comision pregunta de donde sale el dinero; lo de accesorios se descuenta de la caja abierta.
@@ -60,7 +60,11 @@ Base IndexedDB: `vm_movil_bd` sin nube, y `vm_nube_<cuenta>` para cada cuenta qu
 - Orden del taller (`pesoOrden`): urgentes, en proceso, recibidos y al fondo los listos.
 - Ganancia real = ganancia bruta menos gastos menos comisiones. Las compras de mercancia no son gasto (ya cuentan como costo).
 - Recibir una compra actualiza el costo con el promedio ponderado. Un producto creado desde la orden se guarda junto con ella, con cantidad 0.
-- **Dinero por area** (`AREAS`): ventas, reparaciones y general. Es una cuenta, no otra gaveta. `areasDinero(d)` dice de cual es cada movimiento y `saldoFondos()` suma desde el ultimo registro de tipo `fondo`. Una orden de compra es de una sola area; si no alcanza avisa, pero deja seguir. Consumibles y piezas son de reparaciones.
+- **Dinero por area** (`AREAS`): ventas, celulares, reparaciones y general. Es una cuenta, no otra gaveta. `areasDinero(d)` dice de cual es cada movimiento y `saldoFondos()` suma desde el ultimo registro de tipo `fondo`. Una orden de compra es de una sola area; si no alcanza avisa, pero deja seguir. Consumibles y piezas son de reparaciones.
+- **Area de telefonos:** cada telefono vendido lleva `area: "celulares"`. Los de antes del 29 de diciembre de 2026 no la llevan y siguen en ventas con su 40%. Usar `areaItem(v, i)` para lo vendido y `areaArticulo(a)` para el inventario. Una devolucion o anulacion guarda `partes`: sale del area de lo que se devolvio.
+- **Color y GB** van en cada IMEI (`a.imeis`: `{ imei, color, gb }`) y al vender se copian en `telefonos` del articulo vendido. Un precio distinto es otro articulo.
+- **Piezas por probar** (`js/19-por-probar.js`): estan en `donantes` con `prueba: true`, para que un tecnico las pueda probar sin permiso de inventario. Usar `pruebas()`, y excluirlas donde se listen donantes. No son inventario hasta aprobarlas. Comprarlas es un pago `compra`, no gasto; la que sale mala cuenta como gasto calculado (`perdidasPrueba`), que no se guarda en `dinero`. Devuelta al proveedor no cuenta hasta saber que respondio.
+- **Cotizar pantallas** (`js/20-cotizar-pantalla.js`): cotizacion de tipo `pantalla` con `opciones`; no tiene total. Los mensajes estan en `cfg.pantallas` y son lo unico de la app **con acentos y dibujos**, porque van al cliente. Al confirmar, la orden lleva 3 dias de garantia, o 0 si es sin garantia.
 - Los movimientos con metodo `interno` (`traspaso`, `fondo`) no son dinero que entra o sale: no cuentan en la caja ni en reportes.
 - `calcularReporte().areas`: la suma de las tres netas siempre es igual a `r.real`.
 - Forma de pago: usar `metodos()` y `nombreMetodo()`. Un banco se guarda como `transf:Popular`.
@@ -89,6 +93,7 @@ Base IndexedDB: `vm_movil_bd` sin nube, y `vm_nube_<cuenta>` para cada cuenta qu
 ## Catalogo publico (catalogo.html)
 
 - Pagina aparte: solo carga `1-util.js` y `catalogo.js`. Nada de lo que use de `1-util.js` puede depender de `db`.
+- "Forros por modelo" (enlace `?ver=forros`) arma marca, modelo y diseños con el campo Modelos compatibles. Cada diseño es un articulo, con una foto.
 - Lo unico que se ve sin cuenta son las funciones `public.catalogo()` y `catalogo_fotos()`, y solo si `cfg.catalogo.activo`. **Nunca agregar ahi costos, cantidades, IMEI, codigos ni datos de personas.**
 
 ## Compatibilidad
@@ -122,4 +127,4 @@ Base IndexedDB: `vm_movil_bd` sin nube, y `vm_nube_<cuenta>` para cada cuenta qu
 
 - `.claude/launch.json` tiene un servidor local de prueba (puerto 5178). Usa datos aparte de los reales.
 - GitHub Pages: subir todo, incluida la carpeta `js`. Si agregas un archivo, ponerlo en `index.html` y en `BASICOS` de `sw.js`.
-- No probado en telefono real: abrir WhatsApp o WhatsApp Business desde la app (solo Android deja escoger), camara, firma con el dedo, impresora de etiquetas y tickets, y lector de QR.
+- No probado en telefono real: camara, firma con el dedo, impresora de etiquetas y tickets, y lector de QR.

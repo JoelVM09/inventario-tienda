@@ -146,6 +146,40 @@ const DEFECTOS = {
     estado: "Hola {cliente}, le escribimos de {negocio}. Su {equipo} (orden {folio}) esta en estado: {estado}.",
     cobro: "Hola {cliente}, le escribimos de {negocio}. Tiene un saldo pendiente de {saldo}.",
   },
+  // Mensajes para cotizar un cambio de pantalla (ver 20-cotizar-pantalla.js). Van para clientes: por eso llevan acentos y dibujos.
+  pantallas: {
+    calidades: ["INCELL", "JK", "OLED"], // las de iPhone
+    dias: 3,
+    iphone: `📱 CAMBIO DE PANTALLA {modelo}
+Manejamos diferentes calidades de pantalla, cada una con opción:
+
+• Sin garantía
+• Con garantía de {dias} días
+
+{opciones}
+
+🛡️ La garantía cubre únicamente fallas de funcionamiento. No cubre roturas, golpes, humedad ni daños por mal uso.
+
+🔄 Si la pantalla se rompe durante el período de garantía, el próximo cambio tendrá un 50% de descuento.`,
+    android: `📱 CAMBIO DE PANTALLA {modelo}
+
+Manejamos dos opciones de precio:
+
+💰 Sin garantía: {sin}
+🛡️ Con garantía de {dias} días: {con}
+
+📌 La garantía es válida por {dias} días a partir de la entrega del equipo.
+
+La garantía no cubre:
+❌ Roturas o golpes
+❌ Pantalla quebrada
+❌ Humedad o contacto con líquidos
+❌ Daños ocasionados por mal uso
+
+🔄 Si la pantalla se rompe durante el período de garantía, el próximo cambio de pantalla tendrá un precio especial de 50% de descuento.
+
+⚠️ La garantía cubre únicamente fallas relacionadas con la instalación o funcionamiento de la pantalla.`,
+  },
   categorias: {
     telefonos: ["Celulares", "Cover", "protectores", "Cargadores", "Cabezas", "Cables", "Audifonos", "Pantallas y repuestos", "Herramientas", "Otros"],
     piezas: ["Pantallas", "Botones", "Flex", "Baterias", "Otros"],
@@ -153,8 +187,9 @@ const DEFECTOS = {
   },
   categoriasGasto: ["Alquiler", "Luz", "Internet", "Transporte", "Comida", "Sueldos", "Otros"],
   servicios: ["Cambio de pantalla", "Cambio de bateria", "Puerto de carga", "Desbloqueo", "Software", "Placa", "Otros"],
-  // porcentaje de la ganancia; se aplica a lo NUEVO. instalacion: para el tecnico, por pieza instalada en la caja y por reparacion
-  comision: { telefonos: 40, instalacion: 50 },
+  // porcentaje de la ganancia; se aplica a lo NUEVO. telefonos: lo que vende la Tienda (accesorios); celulares: los telefonos.
+  // instalacion: para el tecnico, por pieza instalada en la caja y por reparacion
+  comision: { telefonos: 40, celulares: 20, instalacion: 50 },
   exigirCaja: false,
   avisoAlEntrar: true,
   retiro: { recordar: 7, limite: 30 },     // dias para equipos listos que no han retirado
@@ -209,10 +244,22 @@ function normalizar(a) {
   c.estado = calcularEstado(c.cantidad, c.minimo);
   return c;
 }
+// Cada telefono por IMEI puede llevar su color y sus GB: { imei, color, gb }
+const detalleTelefono = (x) => [x.color, x.gb].filter(Boolean).join(", ");
+const textoTelefono = (x) => x.imei + (detalleTelefono(x) ? " (" + detalleTelefono(x) + ")" : "");
+// En lo vendido, "imeis" son los numeros y "telefonos" guarda ademas el color y los GB de los que lo tienen
+const telefonoVendido = (i, imei) => i.telefonos?.find((x) => x.imei === imei) || { imei };
+const imeisVendidos = (i) => i.imeis.map((x) => textoTelefono(telefonoVendido(i, x))).join(", ");
+// "Negro, 128 GB (2); Azul, 64 GB"
+function resumenTelefonos(a) {
+  const m = new Map();
+  for (const x of a.porImei ? a.imeis : []) { const d = detalleTelefono(x); if (d) m.set(d, (m.get(d) || 0) + 1); }
+  return [...m].map(([d, n]) => d + (n > 1 ? " (" + n + ")" : "")).join("; ");
+}
 const nombreCompleto = (a) => a.nombre + (a.variante ? " (" + a.variante + ")" : "");
 
 // Suma o resta existencias y deja constancia en el historial de movimientos.
-// cambios: [{ id, cantidad: -2, quitar: [imei], poner: [imei], costo }]
+// cambios: [{ id, cantidad: -2, quitar: [imei], poner: [imei o { imei, color, gb }], costo }]
 // No guarda nada: devuelve las copias listas para guardar junto con la venta, compra u orden.
 function moverStock(cambios, motivo) {
   const nuevos = new Map();
@@ -226,7 +273,7 @@ function moverStock(cambios, motivo) {
       ...base,
       cantidad: base.cantidad + c.cantidad,
       costo: c.costo ?? base.costo, ...(c.lote && { lote: c.lote }),
-      imeis: [...base.imeis.filter((i) => !quitar.has(i.imei)), ...(c.poner || []).map((imei) => ({ imei }))],
+      imeis: [...base.imeis.filter((i) => !quitar.has(i.imei)), ...(c.poner || []).map((x) => (typeof x === "string" ? { imei: x } : x))],
     });
     if (n.cantidad < 0 && c.cantidad < 0) throw new Error("No hay stock suficiente de " + nombreCompleto(base) + ".");
     nuevos.set(c.id, n);
@@ -254,14 +301,20 @@ function anotarDinero(tipo, monto, metodo, detalle, extra) {
   };
 }
 
-// ----- Dos bolsillos: el dinero de las ventas de accesorios y el de las reparaciones -----
-const AREAS = { ventas: "Accesorios y ventas", reparaciones: "Reparaciones y piezas", general: "General" };
+// ----- Bolsillos: el dinero de los accesorios, el de los telefonos y el de las reparaciones -----
+const AREAS = { ventas: "Accesorios y ventas", celulares: "Telefonos", reparaciones: "Reparaciones y piezas", general: "General" };
+const TEXTO_AREAS = "Accesorios y General cuentan en la caja. Telefonos y Reparaciones van aparte.";
+const porAreas = (valor) => Object.fromEntries(Object.keys(AREAS).map((a) => [a, valor(a)]));
 const areaInventario = (inventario) => (inventario === "piezas" || inventario === "consumibles" ? "reparaciones" : "ventas");
-const areaItem = (v, i) => areaInventario(i.inventario || v.inventario);
-const areaCompra = (c) => c.area || areaInventario(buscar("articulos", c.items[0]?.id)?.inventario);
+const areaArticulo = (a) => (areaInventario(a?.inventario) === "ventas" && a && esCelular(a) ? "celulares" : areaInventario(a?.inventario));
+// Cada telefono vendido lleva escrita su area. Los que se vendieron antes de separarla no la llevan y siguen en ventas: asi lo viejo no cambia.
+const areaItem = (v, i) => (Object.hasOwn(AREAS, i.area || "") ? i.area : areaInventario(i.inventario || v.inventario));
+const areaCompra = (c) => c.area || areaArticulo(buscar("articulos", c.items[0]?.id));
+// Lo que pesa cada area en unas unidades de una venta: { i, cant }
+function pesosItems(v, cuales) { const p = {}; for (const { i, cant } of cuales) { const a = areaItem(v, i); p[a] = r2((p[a] || 0) + i.precio * cant); } return p; }
 // Reparte un monto entre areas segun el peso de cada una; la ultima se queda con los centavos que sobren
 function repartir(monto, pesos) {
-  const r = { ventas: 0, reparaciones: 0, general: 0 };
+  const r = porAreas(() => 0);
   const con = Object.entries(pesos).filter(([, n]) => n > 0);
   const total = con.reduce((s, [, n]) => s + n, 0);
   if (total === 0) return { ...r, general: monto };
@@ -269,12 +322,12 @@ function repartir(monto, pesos) {
   con.forEach(([area, n], i) => { r[area] = i === con.length - 1 ? r2(resto) : r2((monto * n) / total); resto -= r[area]; });
   return r;
 }
-// De que bolsillo es un movimiento de dinero. Una factura con cover y pantalla se reparte entre los dos.
+// De que bolsillo es un movimiento de dinero. Una factura con cover y telefono se reparte entre los dos.
 function areasDinero(d) {
   if (d.partes) return repartir(d.monto, d.partes);
   if (d.area in AREAS) return repartir(d.monto, { [d.area]: 1 });
   const v = d.ref && buscar("ventas", d.ref);
-  if (v) { const p = {}; for (const i of v.items) { const a = areaItem(v, i); p[a] = (p[a] || 0) + i.precio * i.cantidad; } return repartir(d.monto, p); }
+  if (v) return repartir(d.monto, pesosItems(v, v.items.map((i) => ({ i, cant: i.cantidad }))));
   if (d.tipo === "reparacion" || d.tipo === "externo" || (d.ref && buscar("ordenes", d.ref))) return repartir(d.monto, { reparaciones: 1 });
   const c = d.ref && buscar("compras", d.ref);
   if (c) { if (c.area) return repartir(d.monto, { [c.area]: 1 }); const p = {}; for (const i of c.items) { const a = areaInventario(buscar("articulos", i.id)?.inventario); p[a] = (p[a] || 0) + i.costo * i.cantidad; } return repartir(d.monto, p); }
@@ -285,7 +338,7 @@ const puedeVerFondos = () => puede("turno") || puede("reportes");
 function saldoFondos() {
   const inicio = {};
   for (const d of db.dinero) if (d.tipo === "fondo" && (!inicio[d.area] || d.fecha > inicio[d.area].fecha)) inicio[d.area] = d;
-  const r = { ventas: inicio.ventas?.monto || 0, reparaciones: inicio.reparaciones?.monto || 0, general: inicio.general?.monto || 0 };
+  const r = porAreas((a) => inicio[a]?.monto || 0);
   for (const d of db.dinero) {
     if (d.tipo === "fondo") continue;
     const p = areasDinero(d);

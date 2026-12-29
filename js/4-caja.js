@@ -90,9 +90,9 @@ async function agregarAlCarrito(a, imei) {
   let linea = carrito.lineas.find((l) => l.id === a.id && !l.combo);
   if (a.porImei) {
     const puestos = new Set(linea?.imeis);
-    const libres = a.imeis.map((i) => i.imei).filter((i) => !puestos.has(i));
+    const libres = a.imeis.map((i) => i.imei).filter((i) => !puestos.has(i)), conDetalle = (i) => textoTelefono(a.imeis.find((x) => x.imei === i));
     const elegido = imei || (libres.length === 1 ? libres[0]
-      : await preguntar("Cual telefono?", h("p", { clase: "nota" }, nombreCompleto(a)), libres.map((i) => [i, "secundario", i])));
+      : await preguntar("Cual telefono?", h("p", { clase: "nota" }, nombreCompleto(a)), libres.map((i) => [conDetalle(i), "secundario", i])));
     if (!elegido || puestos.has(elegido)) return;
     linea = carrito.lineas.find((l) => l.id === a.id && !l.combo);
     if (!linea) carrito.lineas.push(linea = { id: a.id, cantidad: 0, tipo: "monto", valor: 0, imeis: [] });
@@ -128,14 +128,15 @@ function agregarCombo(c) {
 }
 
 let caraCaja = "productos", parteVenta = "telefonos"; // accesorios y piezas se buscan por separado
+const tipoVenta = { telefonos: "", piezas: "" }; // categoria elegida en cada parte ("" = todas)
 const PARTES_VENTA = { telefonos: "Accesorios", piezas: "Piezas", combos: "Combos" };
 VISTAS.caja = {
   titulo: "Caja", ico: "caja", permiso: "caja",
   dibujar(cont) {
     const buscador = h("input", { type: "search", placeholder: "Buscar o escanear codigo", "aria-label": "Buscar articulo para vender" });
-    const resultados = h("div", { clase: "productos" }), partes = h("div"), arriba = h("div", { clase: "productos" });
+    const resultados = h("div", { clase: "productos" }), partes = h("div"), tipos = h("div", { clase: "chips deslizar", role: "group", "aria-label": "Tipo de producto" }), arriba = h("div", { clase: "productos" });
     const columna = h("section", { clase: "caja-carrito", "aria-label": "Carrito" });
-    const zona = h("div", { clase: "caja-dos" }, h("section", { clase: "caja-productos", "aria-label": "Productos" }, h("div", { clase: "buscar" }, buscador), partes, arriba, resultados), columna);
+    const zona = h("div", { clase: "caja-dos" }, h("section", { clase: "caja-productos", "aria-label": "Productos" }, h("div", { clase: "buscar" }, buscador), partes, tipos, arriba, resultados), columna);
     const tabs = h("div");
     const estadoCaja = h("div");
 
@@ -145,17 +146,28 @@ VISTAS.caja = {
       const hay = { telefonos: de("telefonos"), piezas: de("piezas"), combos: db.combos.filter((c) => !c.general && coincide(busca, c.nombre, "combo")).sort(porNombre) };
       const verParte = (p) => { parteVenta = p; pintarProductos(); };
       partes.replaceChildren(pestanas(Object.entries(PARTES_VENTA).map(([id, n]) => [id, busca ? n + " (" + hay[id].length + ")" : n]), parteVenta, verParte));
+      // Un boton por categoria del inventario, solo de las que tienen algo
+      const usadas = new Set(db.articulos.filter((a) => a.inventario === parteVenta).map((a) => a.categoria));
+      const categorias = [...(cfg.categorias[parteVenta] || []).filter((c) => usadas.delete(c)), ...usadas];
+      if (!categorias.includes(tipoVenta[parteVenta])) tipoVenta[parteVenta] = "";
+      const tipo = tipoVenta[parteVenta] || "", lugar = tipos.scrollLeft;
+      const verTipo = (c) => { tipoVenta[parteVenta] = c; pintarProductos(); };
+      tipos.hidden = categorias.length < 2;
+      tipos.replaceChildren(...["", ...categorias].map((c) => h("button", { type: "button", clase: "chip" + (c === tipo ? " azul" : ""), "aria-pressed": String(c === tipo), onclick: () => verTipo(c) }, c || "Todo")));
+      tipos.scrollLeft = lugar;
+      const deTipo = tipo ? hay[parteVenta].filter((a) => a.categoria === tipo) : hay[parteVenta];
       const enOtra = busca && hay[parteVenta].length === 0 && Object.keys(hay).find((p) => hay[p].length);
-      rellenar(arriba, parteVenta !== "piezas" && !busca && db.articulos.some((a) => tipoArticulo(a) === "Cover") && h("button", { type: "button", clase: "producto combo", onclick: escogerCombo },
+      rellenar(arriba, parteVenta !== "piezas" && !busca && (!tipo || /cover|funda|forro|case|protector/.test(simple(tipo))) && db.articulos.some((a) => tipoArticulo(a) === "Cover") && h("button", { type: "button", clase: "producto combo", onclick: escogerCombo },
         h("div", { clase: "mini sin-foto" }, icono("mas")), h("span", null, h("strong", null, "Combo forro + protector"), h("small", null, "Forro de $100 a $350, con protector normal o de privacidad"))),
-        enOtra && boton("Aqui no hay. Ver " + hay[enOtra].length + " en " + PARTES_VENTA[enOtra], "suave", () => verParte(enOtra)));
-      listaPorPartes(resultados, hay[parteVenta], (x) => {
+        enOtra && boton("Aqui no hay. Ver " + hay[enOtra].length + " en " + PARTES_VENTA[enOtra], "suave", () => verParte(enOtra)),
+        busca && tipo && deTipo.length === 0 && hay[parteVenta].length > 0 && boton("En " + tipo + " no hay. Ver " + hay[parteVenta].length + " en Todo", "suave", () => verTipo("")));
+      listaPorPartes(resultados, deTipo, (x) => {
         if (x.items) return h("button", { type: "button", clase: "producto combo", disabled: combosPosibles(x) < 1, onclick: () => agregarCombo(x) },
           h("div", { clase: "mini sin-foto" }, icono("mas")), h("span", null, h("strong", null, x.nombre), h("small", null, "Combo, ahorra " + moneda(r2(precioSuelto(x) - x.precio)))), h("b", null, moneda(x.precio)));
         const libres = x.cantidad - cantidadEnCarrito(x.id);
         return h("button", { type: "button", clase: "producto" + (x.cantidad <= 0 ? " agotado" : ""), disabled: libres <= 0 && x.cantidad > 0, onclick: () => (x.cantidad <= 0 ? verAgotado(x) : agregarAlCarrito(x)) },
           foto(x, "mini"), h("span", null, h("strong", null, nombreCompleto(x)),
-            h("small", null, x.cantidad <= 0 ? "Agotado. Toca para ver alternativas" : libres === 0 ? "Todo en el carrito" : "Quedan " + libres + (x.ubicacion ? " en " + x.ubicacion : ""))),
+            h("small", null, x.cantidad <= 0 ? "Agotado. Toca para ver alternativas" : libres === 0 ? "Todo en el carrito" : "Quedan " + libres + (x.ubicacion ? " en " + x.ubicacion : ""), libres > 0 && resumenTelefonos(x) && ". " + resumenTelefonos(x))),
           h("b", null, moneda(x.precio)));
       }, parteVenta === "combos" ? "No hay otros combos. Se crean en Inventario, Combos." : "Ningun articulo coincide.", 30);
     };
@@ -276,7 +288,7 @@ function filaCarrito(l) {
     h("div", { clase: "linea-texto" }, h("strong", null, nombreCompleto(a)),
       h("small", null, l.cantidad + " x " + moneda(precio) + (precio < a.precio ? " (antes " + moneda(a.precio) + ")" : "")),
       l.combo && pastilla("Combo " + l.combo.nombre, "morado"), !l.combo && l.precioFijo !== undefined && pastilla("Precio cotizado", "azul"),
-      a.porImei && h("small", null, "IMEI " + l.imeis.join(", ")),
+      a.porImei && h("small", null, "IMEI " + l.imeis.map((i) => textoTelefono(a.imeis.find((x) => x.imei === i) || { imei: i })).join(", ")),
       puede("costos") && precio < a.costo && h("small", { clase: "malo" }, "Debajo del costo")),
     h("strong", null, moneda(r2(precio * l.cantidad))),
     l.combo ? h("div", { clase: "linea-abajo" }, boton("Quitar combo", "secundario", quitar))
@@ -313,10 +325,11 @@ function armarVenta({ lineas, cliente = "", vendedor = "", metodo = "efectivo", 
       const a = buscar("articulos", l.id), instala = a.inventario === "piezas" && tecnicos().includes(l.tecnico);
       const dias = l.garantiaDias ?? garantiaDe(a, instala);
       return {
-        ...(instala ? { tecnico: l.tecnico, comisionPct: cfg.comision.instalacion } : { comisionPct: a.inventario === "piezas" ? 0 : cfg.comision.telefonos }),
+        ...(instala ? { tecnico: l.tecnico, comisionPct: cfg.comision.instalacion } : { comisionPct: a.inventario === "piezas" ? 0 : areaArticulo(a) === "celulares" ? cfg.comision.celulares : cfg.comision.telefonos }),
+        ...(areaArticulo(a) === "celulares" ? { area: "celulares" } : {}),
         id: l.id, nombre: nombreCompleto(a), categoria: a.categoria, inventario: a.inventario, cantidad: l.cantidad, precio: l.precio, precioLista: a.precio,
         rebaja: r2(Math.max(0, a.precio - l.precio)), costo: a.costo,
-        ...(dias ? { garantiaDias: dias, ...(a.inventario !== "piezas" && !esCelular(a) && { sinDomingos: true }) } : {}), ...(a.porImei ? { imeis: [...l.imeis] } : {}), ...(l.combo ? { combo: l.combo.nombre } : {}),
+        ...(dias ? { garantiaDias: dias, ...(a.inventario !== "piezas" && !esCelular(a) && { sinDomingos: true }) } : {}), ...(a.porImei ? { imeis: [...l.imeis] } : {}), ...(a.porImei && a.imeis.some((x) => l.imeis.includes(x.imei) && detalleTelefono(x)) ? { telefonos: a.imeis.filter((x) => l.imeis.includes(x.imei)) } : {}), ...(l.combo ? { combo: l.combo.nombre } : {}),
       };
     }),
     ...(cfg.puntos.activo && ficha ? { puntosCada: cfg.puntos.porCada } : {}), ...(puntosUsados ? { puntosUsados } : {}), ...extra,
@@ -376,14 +389,16 @@ const TIPOS_DINERO = {
 };
 const dineroDe = (turno) => db.dinero.filter((d) => d.turnoId === turno.id);
 const porMetodo = (movs, metodo, valor = (d) => d.monto) => sumar(movs.filter((d) => d.metodo === metodo), valor);
-// La caja cuenta solo el dinero de accesorios (y lo general); el de reparaciones va aparte.
-// Una caja abierta antes de este cambio (sin "soloVentas") se cierra como se abrio, con todo junto.
-const parteReparaciones = (d) => areasDinero(d).reparaciones;
-const parteCaja = (t) => (d) => (!t || t.soloVentas ? r2(d.monto - parteReparaciones(d)) : d.monto);
+// La caja cuenta solo el dinero de accesorios (y lo general); el de telefonos y el de reparaciones van aparte.
+// Una caja se cierra como se abrio: sin "soloVentas" cuenta todo junto, y sin "sinCelulares" todavia cuenta los telefonos.
+const fueraDeCaja = (t) => (!t ? ["celulares", "reparaciones"] : [t.soloVentas && t.sinCelulares && "celulares", t.soloVentas && "reparaciones"].filter(Boolean));
+const parteArea = (area) => (d) => areasDinero(d)[area];
+const parteCaja = (t) => (d) => { const p = areasDinero(d); return r2(d.monto - sumar(fueraDeCaja(t), (a) => p[a])); };
+const NOMBRE_APARTE = { celulares: "Telefonos", reparaciones: "Reparaciones" };
 const efectivoEsperado = (t) => r2(t.fondo + porMetodo(dineroDe(t), "efectivo", parteCaja(t)));
 // De que lado va un movimiento, aunque este anulado y su monto sea 0
-const tieneReparaciones = (d) => parteReparaciones({ ...d, monto: 10000 }) !== 0;
-const tieneCaja = (d) => parteReparaciones({ ...d, monto: 10000 }) !== 10000;
+const tieneArea = (area) => (d) => parteArea(area)({ ...d, monto: 10000 }) !== 0;
+const tieneCaja = (t) => (d) => parteCaja(t)({ ...d, monto: 10000 }) !== 0;
 
 const renglonDinero = (d, valor = (x) => x.monto, conBotones = true) => {
   const n = valor(d);
@@ -411,9 +426,8 @@ VISTAS.turno = {
       const t = turnoAbierto();
       const hoy = db.dinero.filter((d) => d.tipo !== "fondo" && fechaLocal(d.fecha) === fechaLocal());
       const movs = (t ? dineroDe(t) : hoy).slice().sort((a, b) => Date.parse(b.fecha) - Date.parse(a.fecha));
-      const separada = !t || !!t.soloVentas, valor = parteCaja(t);
-      const repara = separada ? movs.filter(tieneReparaciones) : [];
-      const verMovs = () => { const taller = separada && caraMovs === "reparaciones"; listaPorPartes(listaMovs, taller ? repara : separada ? movs.filter(tieneCaja) : movs, (d) => renglonDinero(d, taller ? parteReparaciones : valor), "Todavia no hay movimientos."); };
+      const fuera = fueraDeCaja(t), separada = fuera.length > 0, valor = parteCaja(t);
+      const verMovs = () => { const area = fuera.includes(caraMovs) && caraMovs; listaPorPartes(listaMovs, movs.filter(area ? tieneArea(area) : tieneCaja(t)), (d) => renglonDinero(d, area ? parteArea(area) : valor), "Todavia no hay movimientos."); };
       const listaMovs = h("div", { clase: "lista" });
       const cierres = h("div", { clase: "lista" });
       rellenar(cont, 
@@ -425,14 +439,16 @@ VISTAS.turno = {
         h("div", { clase: "acciones-vista" }, boton("+ Registrar gasto", "", nuevoGasto),
           boton("Entrada de dinero", "secundario", () => moverEfectivo("entrada")), boton("Retiro de dinero", "secundario", () => moverEfectivo("retiro"))),
         !separada && h("p", { clase: "nota-aviso" }, icono("alerta"), "Esta caja se abrio antes de separar el dinero, y todavia suma las reparaciones. Desde la proxima que abras, la caja cuenta solo accesorios."),
+        separada && !fuera.includes("celulares") && h("p", { clase: "nota-aviso" }, icono("alerta"), "Esta caja se abrio antes de separar los telefonos, y todavia los suma. Desde la proxima que abras, el dinero de los telefonos va aparte."),
         separada && h("h2", null, "Accesorios, lo que cuenta en la caja"),
         h("div", { clase: "datos" },
           ["efectivo", ...otrosMetodos(movs, valor)].map((id) => dato(nombreMetodo(id), moneda(porMetodo(movs, id, valor)))),
           dato("Gastos", moneda(-sumar(movs.filter((d) => d.tipo === "gasto"), valor)), "malo")),
-        separada && [h("h2", null, "Reparaciones, aparte"), h("div", { clase: "datos" }, ["efectivo", ...otrosMetodos(movs, parteReparaciones)].map((id) => dato(nombreMetodo(id), moneda(porMetodo(movs, id, parteReparaciones))))),
-          h("p", { clase: "nota" }, "Este dinero no entra en la apertura ni en el cierre: guardalo separado del de accesorios.")],
+        fuera.map((area) => { const suya = parteArea(area), gastos = -sumar(movs.filter((d) => d.tipo === "gasto"), suya); return [h("h2", null, NOMBRE_APARTE[area] + ", aparte"),
+          h("div", { clase: "datos" }, ["efectivo", ...otrosMetodos(movs, suya)].map((id) => dato(nombreMetodo(id), moneda(porMetodo(movs, id, suya)))), dato("Gastos", moneda(gastos), "malo"))]; }),
+        separada && h("p", { clase: "nota" }, "Lo que va aparte no entra en la apertura ni en el cierre: guardalo separado del dinero de accesorios."),
         zonaFondos(), zonaFijos(),
-        h("h2", null, t ? "Movimientos de esta caja" : "Movimientos de hoy"), separada && pestanas([["caja", "Accesorios"], ["reparaciones", "Reparaciones (" + repara.length + ")"]], caraMovs, (v) => { caraMovs = v; verMovs(); }), listaMovs,
+        h("h2", null, t ? "Movimientos de esta caja" : "Movimientos de hoy"), separada && pestanas([["caja", "Accesorios"], ...fuera.map((a) => [a, NOMBRE_APARTE[a] + " (" + movs.filter(tieneArea(a)).length + ")"])], fuera.includes(caraMovs) ? caraMovs : "caja", (v) => { caraMovs = v; verMovs(); }), listaMovs,
         h("h2", null, "Cierres anteriores"), cierres);
       verMovs();
       listaPorPartes(cierres, db.turnos.filter((x) => x.cierre).sort((a, b) => Date.parse(b.cierre) - Date.parse(a.cierre)), (x) =>
@@ -452,24 +468,25 @@ async function abrirCon(fondo) {
   if (abriendo || turnoAbierto()) return;
   abriendo = true;
   try {
-    await guardar({ turnos: [{ id: nuevoId(), apertura: ahoraISO(), usuario: usuarioNombre(), fondo: r2(fondo), soloVentas: true }] });
+    await guardar({ turnos: [{ id: nuevoId(), apertura: ahoraISO(), usuario: usuarioNombre(), fondo: r2(fondo), soloVentas: true, sinCelulares: true }] });
   } catch (error) {
     return avisar("No se pudo abrir la caja.\n" + (error?.message || ""));
   } finally { abriendo = false; }
   refrescar();
   mostrarAviso("Caja abierta con " + moneda(fondo));
 }
-// Un toque: abre con lo que quedo en el ultimo cierre
+// Un toque: abre con lo que quedo en el ultimo cierre, si ese cierre ya contaba solo accesorios
+const soloAccesorios = (t) => !!t?.soloVentas && !!t.sinCelulares;
 function botonesAbrir() {
   const ultimo = ultimoCierre();
-  return ultimo?.soloVentas ? [boton("Abrir con " + moneda(ultimo.contado), "rojo", () => abrirCon(ultimo.contado)), boton("Otro monto", "secundario", abrirTurno)] : [boton("Abrir caja", "rojo", abrirTurno)];
+  return soloAccesorios(ultimo) ? [boton("Abrir con " + moneda(ultimo.contado), "rojo", () => abrirCon(ultimo.contado)), boton("Otro monto", "secundario", abrirTurno)] : [boton("Abrir caja", "rojo", abrirTurno)];
 }
 
 function abrirTurno() {
   const ultimo = ultimoCierre();
   formulario({
     titulo: "Abrir caja", guardar: "Abrir caja", ancho: "chica",
-    campos: [campo("Efectivo inicial", entradaDinero("fondo", "", { required: true }), ultimo?.soloVentas ? "Al ultimo cierre habia " + moneda(ultimo.contado) + "." : "Cuenta solo el efectivo de accesorios. El de reparaciones va aparte y no se pone aqui.")],
+    campos: [campo("Efectivo inicial", entradaDinero("fondo", "", { required: true }), soloAccesorios(ultimo) ? "Al ultimo cierre habia " + moneda(ultimo.contado) + "." : "Cuenta solo el efectivo de accesorios. El de telefonos y el de reparaciones van aparte y no se ponen aqui.")],
     async alGuardar(d) { await abrirCon(numero(d.fondo)); },
   });
 }
@@ -481,7 +498,7 @@ const resumenTurno = (t) => {
     h("p", null, "Efectivo inicial", h("b", null, moneda(t.fondo))), tipos.map(([n, m]) => h("p", null, n, h("b", null, moneda(m)))),
     h("p", { clase: "fuerte" }, "Efectivo que debe haber", h("b", null, moneda(t.esperado ?? efectivoEsperado(t)))),
     otrosMetodos(movs, valor).map((id) => h("p", null, nombreMetodo(id) + " (no esta en la gaveta)", h("b", null, moneda(porMetodo(movs, id, valor))))),
-    t.soloVentas && ["efectivo", ...otrosMetodos(movs, parteReparaciones)].map((id) => h("p", null, "Reparaciones, aparte: " + nombreMetodo(id), h("b", null, moneda(porMetodo(movs, id, parteReparaciones))))));
+    fueraDeCaja(t).map((area) => ["efectivo", ...otrosMetodos(movs, parteArea(area))].map((id) => h("p", null, NOMBRE_APARTE[area] + ", aparte: " + nombreMetodo(id), h("b", null, moneda(porMetodo(movs, id, parteArea(area))))))));
 };
 
 // Muestra el total que debe haber. Si coincide, se cierra con un toque; si no, se escribe lo contado.
@@ -517,7 +534,7 @@ function cerrarCaja() {
     campos: [
       h("div", { clase: "resultado-grande" }, h("span", null, t.soloVentas ? "Efectivo de accesorios que debe haber" : "Debe haber en la gaveta"), h("strong", null, moneda(esperado)),
         h("small", null, "Abriste con " + moneda(t.fondo) + otrosMetodos(movs, valor).map((id) => ". " + nombreMetodo(id) + " " + moneda(porMetodo(movs, id, valor))).join("")),
-        t.soloVentas && h("small", null, "Aparte, en efectivo de reparaciones: " + moneda(porMetodo(movs, "efectivo", parteReparaciones)) + ". No lo cuentes aqui.")),
+        fueraDeCaja(t).map((area) => h("small", null, "Aparte, en efectivo de " + NOMBRE_APARTE[area].toLowerCase() + ": " + moneda(porMetodo(movs, "efectivo", parteArea(area))) + ". No lo cuentes aqui."))),
       esperado >= 0 && exacto,
       campo("Si no cuadra, escribe lo que contaste", contado), dif,
       h("details", { clase: "mas-datos" }, h("summary", null, "Detalle y nota"), resumenTurno(t), campo("Nota", nota))],
@@ -539,7 +556,7 @@ function nuevoGasto() {
     campos: [
       campo("Monto", entradaDinero("monto", "", { required: true, min: 0.01 })), campo("Categoria", lista("categoria", cfg.categoriasGasto)),
       campo("Detalle", entrada("detalle", "", { placeholder: "En que se gasto" })), campo("Se pago con", lista("metodo", metodos())),
-      campo("De que dinero sale", lista("area", Object.entries(AREAS), "general"), "Accesorios y General salen de la caja. Reparaciones sale del dinero que va aparte."),
+      campo("De que dinero sale", lista("area", Object.entries(AREAS), "general"), TEXTO_AREAS),
       h("p", { clase: "nota" }, "La mercancia para vender no va aqui: registrala en Compras, para que no se reste dos veces de la ganancia."),
     ],
     async alGuardar(d) {
@@ -553,7 +570,7 @@ function nuevoGasto() {
 function moverEfectivo(tipo) {
   formulario({
     titulo: TIPOS_DINERO[tipo], ancho: "chica",
-    campos: [campo("Monto", entradaDinero("monto", "", { required: true, min: 0.01 })), campo("Motivo", entrada("detalle", "", { required: true })), campo("De que dinero es", lista("area", Object.entries(AREAS), "general"), "Accesorios y General cuentan en la caja. Reparaciones va aparte.")],
+    campos: [campo("Monto", entradaDinero("monto", "", { required: true, min: 0.01 })), campo("Motivo", entrada("detalle", "", { required: true })), campo("De que dinero es", lista("area", Object.entries(AREAS), "general"), TEXTO_AREAS)],
     async alGuardar(d) {
       await guardar({ dinero: [anotarDinero(tipo, tipo === "retiro" ? -numero(d.monto) : numero(d.monto), "efectivo", d.detalle, { area: d.area })] });
       refrescar();

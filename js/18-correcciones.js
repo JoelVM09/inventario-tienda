@@ -41,7 +41,7 @@ function editarMovimiento(d) {
       libre && !cerrado ? campo("Monto", entradaDinero("monto", Math.abs(d.monto), { required: true, min: 0.01 })) : h("p", { clase: "texto" }, "Monto: ", h("b", null, moneda(d.monto)), !libre && ". Sale de su documento: para cambiarlo, corrige la venta, la reparacion o la compra."),
       falta && h("p", { clase: "nota-aviso" }, icono("alerta"), falta),
       !falta && campo("Forma de pago", lista("metodo", opciones, d.metodo)),
-      conArea && campo("De que dinero es", lista("area", [...(d.partes ? [["", "Como esta: cada parte paga lo suyo"]] : []), ...Object.entries(AREAS)], area0), "Accesorios y General cuentan en la caja. Reparaciones va aparte."),
+      conArea && campo("De que dinero es", lista("area", [...(d.partes ? [["", "Como esta: cada parte paga lo suyo"]] : []), ...Object.entries(AREAS)], area0), TEXTO_AREAS),
       d.tipo === "gasto" && campo("Categoria", lista("categoria", [...new Set([...cfg.categoriasGasto, d.categoria].filter(Boolean))], d.categoria)),
       campo("Detalle", entrada("detalle", d.detalle, { maxlength: 200 })),
     ],

@@ -87,10 +87,10 @@ const obligatorio = (x, fn) => x !== undefined && fn(x);
 const esTrabajo = (t) => obligatorio(t.precio, esPositivo) && esTexto(t.servicio) && esTexto(t.falla) && esPositivo(t.garantiaDias);
 const REVISAR = {
   articulos: (a) => obligatorio(a.nombre, esTexto) && Number.isInteger(a.cantidad) && obligatorio(a.precio, esPositivo) && esPositivo(a.costo) && (a.minimo === undefined || (Number.isInteger(a.minimo) && a.minimo >= 0)) &&
-    esImagen(a.imagen) && [a.categoria, a.sku, a.ubicacion, a.comentario, a.modelos, a.familia, a.variante, a.condicion, a.origen].every(esTexto) && esPositivo(a.garantiaDias) && esLista(a.imeis, (i) => typeof i.imei === "string") && (a.inventario === undefined || a.inventario in INVENTARIOS),
+    esImagen(a.imagen) && [a.categoria, a.sku, a.ubicacion, a.comentario, a.modelos, a.familia, a.variante, a.condicion, a.origen].every(esTexto) && esPositivo(a.garantiaDias) && esLista(a.imeis, (i) => typeof i.imei === "string" && esTexto(i.color) && esTexto(i.gb)) && (a.inventario === undefined || a.inventario in INVENTARIOS),
   ventas: (v) => obligatorio(v.fecha, esFecha) && v.fecha !== "" && obligatorio(v.total, esPositivo) && [v.cliente, v.vendedor, v.metodo, v.clienteId].every(esTexto) && (v.numero === undefined || (Number.isInteger(v.numero) && v.numero > 0)) && esPositivo(v.comisionPct) &&
     [v.fechaPagado, v.fechaAnulacion, v.comisionPagada].every(esFecha) && esLista(v.abonos, (p) => obligatorio(p.monto, esPositivo) && esFecha(p.fecha)) && esLista(v.devoluciones, (d) => obligatorio(d.monto, esPositivo) && obligatorio(d.reembolso, esPositivo)) &&
-    Array.isArray(v.items) && esLista(v.items, (i) => obligatorio(i.nombre, esTexto) && Number.isInteger(i.cantidad) && i.cantidad > 0 && obligatorio(i.precio, esPositivo) && [i.costo, i.precioLista, i.rebaja, i.devueltas, i.alStock, i.cambios, i.garantiaDias, i.comisionPct].every(esPositivo) && esTexto(i.tecnico) && esFecha(i.comisionPagada) && esLista(i.imeis)),
+    Array.isArray(v.items) && esLista(v.items, (i) => obligatorio(i.nombre, esTexto) && Number.isInteger(i.cantidad) && i.cantidad > 0 && obligatorio(i.precio, esPositivo) && [i.costo, i.precioLista, i.rebaja, i.devueltas, i.alStock, i.cambios, i.garantiaDias, i.comisionPct].every(esPositivo) && esTexto(i.tecnico) && esTexto(i.area) && esFecha(i.comisionPagada) && esLista(i.imeis) && esLista(i.telefonos, (x) => typeof x.imei === "string" && esTexto(x.color) && esTexto(x.gb))),
   ordenes: (o) => obligatorio(o.fecha, esFecha) && Number.isInteger(o.folio) && obligatorio(o.precio, esNumero) && [o.cliente, o.telefono, o.marca, o.modelo, o.imei, o.falla, o.tecnico, o.servicio].every(esTexto) && [o.fechaEntrega, o.fechaListo, o.fechaPrometida, o.fechaPagado].every(esFecha) &&
     esImagen(o.firma) && esImagen(o.firmaEntrega) && Array.isArray(o.pagos) && esLista(o.pagos, (p) => obligatorio(p.monto, esNumero) && esFecha(p.fecha)) && Array.isArray(o.piezas) && esLista(o.piezas, (p) => obligatorio(p.costo, esPositivo) && obligatorio(p.cantidad, esPositivo)) && Array.isArray(o.historial) && esLista(o.historial) && esLista(o.accesorios) && esLista(o.fotos) &&
     esLista(o.trabajos, esTrabajo) && esLista(o.externos, (x) => x.estado in ESTADOS_EXTERNO && obligatorio(x.costo, esPositivo) && obligatorio(x.salida, esFecha)) && (o.diagnostico === undefined || (Array.isArray(o.diagnostico?.pasos) && Array.isArray(o.diagnostico.piezas))) && esPositivo(o.deposito),
@@ -102,11 +102,12 @@ const REVISAR = {
   compras: (c) => Number.isInteger(c.numero) && c.estado in ESTADOS_COMPRA && Array.isArray(c.items) && esLista(c.items, (i) => obligatorio(i.costo, esPositivo) && obligatorio(i.cantidad, esPositivo)),
   combos: (c) => obligatorio(c.nombre, esTexto) && obligatorio(c.precio, esPositivo) && Array.isArray(c.items) && (c.general ? obligatorio(c.general.forro, esPositivo) && c.general.protector in PROTECTORES_COMBO : c.items.length > 0) && esLista(c.items, (i) => obligatorio(i.cantidad, esPositivo) && i.cantidad > 0),
   compat: (c) => obligatorio(c.tipo, esTexto) && Array.isArray(c.modelos) && c.modelos.length > 0 && c.modelos.every((m) => typeof m === "string") && esLista(c.articulos, esTexto),
-  espera: (e) => obligatorio(e.cliente, esTexto) && obligatorio(e.que, esTexto) && e.estado in ESTADOS_ESPERA && [e.telefono, e.modelo, e.tipo, e.articuloId].every(esTexto) && obligatorio(e.fecha, esFecha),
+  espera: (e) => obligatorio(e.cliente, esTexto) && obligatorio(e.que, esTexto) && e.estado in ESTADOS_ESPERA && [e.telefono, e.modelo, e.tipo, e.articuloId].every(esTexto) && obligatorio(e.fecha, esFecha) && esLista(e.fotos, esImagen),
   suspendidas: (s) => Array.isArray(s.carrito?.lineas) && esLista(s.carrito.lineas, (l) => typeof l.id === "string" && obligatorio(l.cantidad, esPositivo)) && obligatorio(s.fecha, esFecha) && obligatorio(s.total, esNumero) && esTexto(s.nota),
   cotizaciones: (c) => Number.isInteger(c.numero) && obligatorio(c.fecha, esFecha) && obligatorio(c.vence, esFecha) && obligatorio(c.cliente, esTexto) && ["pendiente", "aceptada", "rechazada"].includes(c.estado) &&
-    (c.tipo === "reparacion" ? Array.isArray(c.trabajos) && c.trabajos.length > 0 && esLista(c.trabajos, esTrabajo) : Array.isArray(c.lineas) && esLista(c.lineas, (l) => typeof l.id === "string" && obligatorio(l.nombre, esTexto) && obligatorio(l.cantidad, esPositivo) && obligatorio(l.precio, esPositivo))),
-  donantes: (d) => obligatorio(d.nombre, esTexto) && obligatorio(d.fecha, esFecha) && esPositivo(d.costo) && Array.isArray(d.partes) && esLista(d.partes, (p) => typeof p.id === "string" && obligatorio(p.nombre, esTexto) && p.estado in ESTADOS_PARTE),
+    (c.tipo === "pantalla" ? obligatorio(c.modelo, esTexto) && esPositivo(c.dias) && Array.isArray(c.opciones) && esLista(c.opciones, (o) => esTexto(o.calidad) && obligatorio(o.sin, esPositivo) && obligatorio(o.con, esPositivo)) : c.tipo === "reparacion" ? Array.isArray(c.trabajos) && c.trabajos.length > 0 && esLista(c.trabajos, esTrabajo) : Array.isArray(c.lineas) && esLista(c.lineas, (l) => typeof l.id === "string" && obligatorio(l.nombre, esTexto) && obligatorio(l.cantidad, esPositivo) && obligatorio(l.precio, esPositivo))),
+  donantes: (d) => obligatorio(d.nombre, esTexto) && obligatorio(d.fecha, esFecha) && esPositivo(d.costo) && Array.isArray(d.partes) && esLista(d.partes, (p) => typeof p.id === "string" && obligatorio(p.nombre, esTexto) && p.estado in ESTADOS_PARTE && esPositivo(p.devolvio) && esFecha(p.fecha)) &&
+    esImagen(d.imagen) && [d.modelos, d.categoria, d.proveedor, d.lugar, d.nota, d.articuloId].every(esTexto),
   fijos: (f) => obligatorio(f.nombre, esTexto) && obligatorio(f.monto, esPositivo) && CADA_FIJO.some((c) => c[0] === f.cada) && /^\d{4}-\d{2}-\d{2}$/.test(f.proximo) && Number.isInteger(f.dia) && esTexto(f.metodo),
   precios: (p) => obligatorio(p.nombre, esTexto) && obligatorio(p.costo, esPositivo) && obligatorio(p.fecha, esFecha) && [p.proveedor, p.proveedorId, p.articuloId, p.nota].every(esTexto),
   plantillas: (p) => obligatorio(p.falla, esTexto) && esTexto(p.marca) && Array.isArray(p.pasos) && Array.isArray(p.piezas) && [...p.pasos, ...p.piezas].every((x) => typeof x === "string"),
@@ -362,10 +363,10 @@ function bloqueCatalogo(bloque) {
   return bloque(nombre, "Una pagina donde tus clientes ven que hay para su telefono y te mandan el pedido por WhatsApp. No necesitan cuenta. Al activarla, cualquiera con el enlace ve el nombre, la foto, los modelos y el precio de lo que tengas en Tienda. Nunca se ven costos, cantidades, IMEI, piezas ni clientes.", [
     marca("activo", "Catalogo abierto al publico", cfg.catalogo.activo), marca("precios", "Mostrar los precios", cfg.catalogo.precios), campo("Mensaje arriba", entrada("mensaje", cfg.catalogo.mensaje, { maxlength: 160, placeholder: "Entregas en toda la ciudad" })),
     !cfg.negocio.telefono && h("p", { clase: "nota-aviso" }, icono("alerta"), "Falta el telefono de la tienda en Negocio y recibos: ahi llegan los pedidos."),
-    cfg.catalogo.activo && h("div", { clase: "campo" }, h("span", null, "Enlace para compartir"), h("a", { href: enlace, target: "_blank", rel: "noopener" }, enlace), h("div", { clase: "acciones" },
+    cfg.catalogo.activo && h("div", { clase: "campo" }, h("span", null, "Enlace para compartir"), h("a", { href: enlace, target: "_blank", rel: "noopener" }, enlace), h("small", null, "Directo a los forros por marca y modelo: ", h("a", { href: enlace + "?ver=forros", target: "_blank", rel: "noopener" }, enlace + "?ver=forros")), h("div", { clase: "acciones" },
       boton("Copiar enlace", "secundario", async () => { try { await navigator.clipboard.writeText(enlace); mostrarAviso("Copiado"); } catch { mostrarAviso("No se pudo copiar. Escribelo a mano."); } }),
       qr && boton("Imprimir QR", "secundario", () => imprimir(h("div", { clase: "hoja cartel-qr" }, h("h2", null, cfg.negocio.nombre), h("p", null, "Mira lo que tenemos para tu telefono"), qr.cloneNode(true), h("p", null, enlace)), "auto", "12mm"), "imprimir")), qr),
-    h("p", { clase: "nota" }, "Para esconder un articulo: Inventario, Editar, No mostrar en el catalogo.")],
+    h("p", { clase: "nota" }, "Los forros salen ordenados por marca y modelo. Registra cada diseño como un articulo, con su foto y sus modelos: en Inventario, Variantes, puedes crear varios de una vez."), h("p", { clase: "nota" }, "Para esconder un articulo: Inventario, Editar, No mostrar en el catalogo.")],
   async (d) => {
     if (d.activo && !cfg.negocio.telefono) { await avisar("Primero escribe el telefono de la tienda en Negocio y recibos. Ahi llegan los pedidos."); return null; }
     setTimeout(navegar);
@@ -459,8 +460,9 @@ VISTAS.ajustes = {
         (d) => ({ permisos: Object.fromEntries(["vendedor", "tecnico"].map((rol) => [rol, PERMISOS.map((p) => p[0]).filter((p) => d[rol + "_" + p])])) })),
 
         bloque("Comisiones", "Porcentaje de la ganancia. Se aplica a lo nuevo: las ventas ya hechas conservan el suyo. En reparaciones se fija al asignar el tecnico. Una pieza vendida sin instalar no da comision.", [
-          dos(campo("Vendedor, por ventas de Tienda (%)", entradaEntero("telefonos", cfg.comision.telefonos, { max: 100, step: "0.01" })), campo("Tecnico, por instalar o reparar (%)", entradaEntero("instalacion", cfg.comision.instalacion, { max: 100, step: "0.01" })))],
-        (d) => { const p = (x) => Math.min(100, Math.max(0, numero(x))); return { comision: { telefonos: p(d.telefonos), instalacion: p(d.instalacion) } }; }),
+          dos(campo("Vendedor, por accesorios (%)", entradaEntero("telefonos", cfg.comision.telefonos, { max: 100, step: "0.01" })), campo("Vendedor, por telefonos (%)", entradaEntero("celulares", cfg.comision.celulares, { max: 100, step: "0.01" }))),
+          campo("Tecnico, por instalar o reparar (%)", entradaEntero("instalacion", cfg.comision.instalacion, { max: 100, step: "0.01" }))],
+        (d) => { const p = (x) => Math.min(100, Math.max(0, numero(x))); return { comision: { telefonos: p(d.telefonos), celulares: p(d.celulares), instalacion: p(d.instalacion) } }; }),
 
         bloque("Garantias y taller", "La garantia por defecto se usa cuando el articulo no tiene la suya. Los protectores no llevan. En cada venta y en cada reparacion se puede cambiar, tambien despues.", [
           dos(campo("Accesorios (dias)", entradaEntero("diasAccesorio", cfg.garantias.diasAccesorio), "Los domingos no cuentan."), campo("Reparaciones (dias)", entradaEntero("reparacion", cfg.garantias.reparacion))),
@@ -505,6 +507,14 @@ VISTAS.ajustes = {
           campo("Codigo de pais", entrada("prefijo", cfg.prefijo, { maxlength: 4, inputmode: "numeric" })), campo("Equipo listo", area("listo", cfg.plantillas.listo)), campo("Recordatorio de retiro", area("recordatorio", cfg.plantillas.recordatorio)),
           campo("Estado de la reparacion", area("estado", cfg.plantillas.estado)), campo("Cobro de fiado", area("cobro", cfg.plantillas.cobro))],
         (d) => ({ prefijo: d.prefijo.replace(/\D/g, ""), plantillas: { listo: d.listo, recordatorio: d.recordatorio, estado: d.estado, cobro: d.cobro } })),
+
+        bloque("Cotizacion de pantallas", "El mensaje que sale en Cotizaciones, Cotizar pantalla. Lo que va entre llaves se cambia solo: {modelo} {dias} {negocio}. En iPhone, {opciones} pone los precios de cada calidad; en Android, {sin} y {con}.", [
+          dos(campo("Calidades de iPhone", entrada("calidades", cfg.pantallas.calidades.join(", "), { required: true }), "Separadas por coma."), campo("Dias de garantia", entradaEntero("dias", cfg.pantallas.dias, { min: 1 }))),
+          campo("Mensaje para iPhone", area("iphone", cfg.pantallas.iphone, { rows: 12, maxlength: 3000 })), campo("Mensaje para Android", area("android", cfg.pantallas.android, { rows: 16, maxlength: 3000 }))],
+        async (d) => {
+          if (!d.iphone.includes("{opciones}") || !d.android.includes("{sin}") || !d.android.includes("{con}")) { await avisar("Al mensaje de iPhone le hace falta {opciones}, y al de Android {sin} y {con}: ahi van los precios."); return null; }
+          return { pantallas: { calidades: separarComas(d.calidades), dias: entero(d.dias, 1), iphone: d.iphone, android: d.android } };
+        }),
 
         bloque("Etiquetas", "Mide una etiqueta de tu rollo y escribe aqui su tamaño.", [
           dos(campo("Ancho (mm)", entradaEntero("ancho", cfg.etiqueta.ancho, { min: 20, max: 210 })), campo("Alto (mm)", entradaEntero("alto", cfg.etiqueta.alto, { min: 15, max: 150 }))), campo("Codigo", lista("codigo", [["barras", "Codigo de barras"], ["qr", "Codigo QR"]], cfg.etiqueta.codigo)), marca("nombre", "Mostrar el nombre", cfg.etiqueta.nombre), marca("precio", "Mostrar el precio", cfg.etiqueta.precio)],

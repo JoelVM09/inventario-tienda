@@ -71,7 +71,7 @@ function verSuspendidas() {
 const numeroCotizacion = (c) => "COT-" + (c.serie || "") + String(c.numero).padStart(4, "0");
 const ESTADOS_COTIZACION = { pendiente: ["Pendiente", "azul"], vencida: ["Vencida", "ambar"], aceptada: ["Confirmada", "verde"], rechazada: ["No quiso", "gris"] };
 const estadoCotizacion = (c) => (c.estado === "pendiente" && c.vence && c.vence < fechaLocal() ? "vencida" : c.estado);
-const lineasCotizacion = (c) => (c.tipo === "reparacion" ? c.trabajos.map((t) => ({ nombre: [t.servicio, t.falla].filter(Boolean).join(": "), cantidad: 1, precio: t.precio })) : c.lineas);
+const lineasCotizacion = (c) => (c.tipo === "pantalla" ? [] : c.tipo === "reparacion" ? c.trabajos.map((t) => ({ nombre: [t.servicio, t.falla].filter(Boolean).join(": "), cantidad: 1, precio: t.precio })) : c.lineas);
 const totalCotizacion = (c) => sumar(lineasCotizacion(c), (l) => l.precio * l.cantidad);
 const nuevaCotizacion = (datos) => ({ id: nuevoId(), numero: siguiente("cotizaciones", "numero"), ...conSerie(), fecha: ahoraISO(), estado: "pendiente", usuario: usuarioNombre(), ...datos });
 const camposVence = (dias = 15) => [dos(campo("Vale por (dias)", entradaEntero("dias", dias, { min: 1, required: true })), campo("Nota", entrada("nota", "", { placeholder: "Precio sujeto a disponibilidad" })))];
@@ -110,6 +110,7 @@ function cotizarReparacion(c) {
   });
 }
 function verCotizacion(c) {
+  if (c.tipo === "pantalla") return verPantalla(c);
   const lineas = lineasCotizacion(c), dias = (x) => (x.garantiaDias ? x.garantiaDias + " dias" : "");
   const garantias = [...new Set((c.trabajos || c.lineas).map(dias).filter(Boolean))];
   const hoja = hojaRecibo({
@@ -120,10 +121,11 @@ function verCotizacion(c) {
 }
 // Lo que cambio desde que se cotizo: por eso avisa antes de confirmar
 function cambiosCotizacion(c) {
-  if (c.tipo === "reparacion") return [];
+  if (c.tipo !== "venta") return [];
   return c.lineas.flatMap((l) => { const a = buscar("articulos", l.id); return !a ? [l.nombre + " ya no existe"] : [a.cantidad < l.cantidad && "de " + l.nombre + (a.cantidad > 0 ? " solo quedan " + a.cantidad : " no queda"), typeof a.costo === "number" && a.costo > 0 && l.precio < a.costo && l.nombre + " ahora cuesta mas que lo cotizado"].filter(Boolean); });
 }
 async function confirmarCotizacion(c) {
+  if (c.tipo === "pantalla") return confirmarPantalla(c);
   if (c.tipo === "reparacion") return editarOrden(null, { cliente: c.cliente, telefono: c.telefono, marca: c.marca, modelo: c.modelo, trabajos: c.trabajos, aprobado: true, cotizacionId: c.id });
   const avisos = [estadoCotizacion(c) === "vencida" && "la cotizacion ya vencio", ...cambiosCotizacion(c)].filter(Boolean);
   if (avisos.length && !(await confirmar("Ojo: " + avisos.join("; ") + ".", "Seguir"))) return;
@@ -143,17 +145,17 @@ VISTAS.cotizaciones = {
   dibujar(cont) {
     const f = filtroCotizaciones, texto = h("input", { type: "search", value: f.texto, placeholder: "Buscar por cliente, numero o producto", "aria-label": "Buscar cotizacion" }), caja = h("div", { clase: "rejilla" });
     const cambiar = async (c, estado) => { await guardar({ cotizaciones: [{ ...buscar("cotizaciones", c.id), estado }] }); pintar(); };
-    const pintar = () => listaPorPartes(caja, db.cotizaciones.filter((c) => (f.ver === "todas" || (f.ver === "abiertas") === (c.estado === "pendiente")) && coincide(f.texto, numeroCotizacion(c), c.cliente, c.modelo || "", ...lineasCotizacion(c).map((l) => l.nombre))).sort((a, b) => Date.parse(b.fecha) - Date.parse(a.fecha)), (c) => {
-      const abierta = c.estado === "pendiente", avisos = abierta ? cambiosCotizacion(c) : [], puedeEsta = c.tipo === "reparacion" ? puede("reparaciones") : puede("caja");
-      return h("article", { clase: "ficha" }, h("div", { clase: "ficha-cabeza" }, h("div", null, h("strong", null, c.cliente), h("small", null, numeroCotizacion(c) + ", " + formatoDia(c.fecha) + ". Vale hasta " + formatoDia(c.vence))), pastilla(...ESTADOS_COTIZACION[estadoCotizacion(c)])),
-        c.modelo && h("p", null, equipoTexto(c)), h("ul", null, lineasCotizacion(c).map((l) => h("li", null, l.cantidad + " x " + l.nombre + " a " + moneda(l.precio)))), h("strong", null, "Total " + moneda(totalCotizacion(c))),
+    const pintar = () => listaPorPartes(caja, db.cotizaciones.filter((c) => (f.ver === "todas" || (f.ver === "abiertas") === (c.estado === "pendiente")) && coincide(f.texto, numeroCotizacion(c), c.cliente, c.modelo || "", c.tipo === "pantalla" ? "pantalla" : "", ...lineasCotizacion(c).map((l) => l.nombre))).sort((a, b) => Date.parse(b.fecha) - Date.parse(a.fecha)), (c) => {
+      const abierta = c.estado === "pendiente", avisos = abierta ? cambiosCotizacion(c) : [], pantalla = c.tipo === "pantalla", deTaller = pantalla || c.tipo === "reparacion", puedeEsta = puede(deTaller ? "reparaciones" : "caja");
+      return h("article", { clase: "ficha" }, h("div", { clase: "ficha-cabeza" }, h("div", null, h("strong", null, c.cliente || "Sin nombre"), h("small", null, numeroCotizacion(c) + ", " + formatoDia(c.fecha) + ". Vale hasta " + formatoDia(c.vence))), pastilla(...ESTADOS_COTIZACION[estadoCotizacion(c)])),
+        c.modelo && h("p", null, (pantalla ? "Pantalla de " : "") + equipoTexto(c)), pantalla ? h("ul", null, preciosPantalla(c).map((o) => h("li", null, o.texto + ": " + moneda(o.precio)))) : [h("ul", null, lineasCotizacion(c).map((l) => h("li", null, l.cantidad + " x " + l.nombre + " a " + moneda(l.precio)))), h("strong", null, "Total " + moneda(totalCotizacion(c)))],
         avisos.map((a) => h("small", { clase: "malo" }, "Cambio: " + a)),
-        h("div", { clase: "acciones" }, abierta && puedeEsta && boton(c.tipo === "reparacion" ? "Confirmar y recibir equipo" : "Confirmar venta", "", () => confirmarCotizacion(c)), boton("Ver o enviar", "secundario", () => verCotizacion(c)),
-          abierta && c.tipo === "reparacion" && boton("Editar", "secundario", () => cotizarReparacion(c)), abierta && boton("No quiso", "secundario", () => cambiar(c, "rechazada")), c.estado === "rechazada" && boton("Volver a abrir", "secundario", () => cambiar(c, "pendiente")),
+        h("div", { clase: "acciones" }, abierta && puedeEsta && boton(deTaller ? "Confirmar y recibir equipo" : "Confirmar venta", "", () => confirmarCotizacion(c)), boton("Ver o enviar", "secundario", () => verCotizacion(c)),
+          abierta && deTaller && boton("Editar", "secundario", () => (pantalla ? cotizarPantalla(c) : cotizarReparacion(c))), abierta && boton("No quiso", "secundario", () => cambiar(c, "rechazada")), c.estado === "rechazada" && boton("Volver a abrir", "secundario", () => cambiar(c, "pendiente")),
           c.ordenId && h("a", { href: "#/reparaciones/" + c.ordenId }, "Ver la orden")));
     }, "No hay cotizaciones aqui.");
     texto.addEventListener("input", esperar(() => { f.texto = texto.value; pintar(); }));
-    agregar(cont, h("div", { clase: "acciones-vista" }, puede("reparaciones") && boton("+ Cotizar reparacion", "", () => cotizarReparacion()), puede("caja") && boton("+ Cotizar venta", "secundario", () => { location.hash = "#/caja"; mostrarAviso("Agrega los productos y toca Guardar cotizacion"); })),
+    agregar(cont, h("div", { clase: "acciones-vista" }, boton("+ Cotizar pantalla", "", () => cotizarPantalla()), puede("reparaciones") && boton("+ Cotizar reparacion", "secundario", () => cotizarReparacion()), puede("caja") && boton("+ Cotizar venta", "secundario", () => { location.hash = "#/caja"; mostrarAviso("Agrega los productos y toca Guardar cotizacion"); })),
       pestanas([["abiertas", "Pendientes"], ["cerradas", "Cerradas"], ["todas", "Todas"]], f.ver, (v) => { f.ver = v; pintar(); }), h("div", { clase: "buscar" }, texto), caja);
     pintar();
     return pintar;
@@ -180,10 +182,24 @@ function verAgotado(a) {
 
 // ----- Lista de espera: a quien avisar cuando llegue algo -----
 const ESTADOS_ESPERA = { esperando: ["Esperando", "azul"], avisado: ["Avisado", "morado"], cerrada: ["Cerrada", "gris"] };
+const FOTOS_ESPERA = 3; // van dentro del registro, por eso son pocas y pequeñas
+// Covers, protectores y piezas se buscan por modelo. Lo demas (cables, cargadores, cabezas...) por su categoria y las palabras escritas
+const TIPOS_POR_MODELO = Object.values(SECCIONES_COMPAT).flatMap((s) => s.tipos).filter((t) => !t.startsWith("Otr"));
+const raizTipo = (t) => simple(t).trim().replace(/s$/, "").replace(/([dl]o|a|e|u)re$/, "$1r"); // "Cargadores" y "Cargador" son lo mismo
+function tiposEspera(actual) {
+  const r = TIPOS_POR_MODELO.slice(0, 2);
+  for (const t of [...cfg.categorias.telefonos, "Cargadores", "Cables", "Cabezas", "Audifonos"]) if (!/cover|funda|forro|case|protector|cristal|mica|pantalla|^otros?$/.test(simple(t)) && !r.some((x) => raizTipo(x) === raizTipo(t))) r.push(t);
+  return [...new Set([...r, ...TIPOS_POR_MODELO.slice(2), ...(actual ? [actual] : [])])];
+}
 // Lo que ya hay en la tienda para esa espera
 function llegoPara(e) {
   const a = e.articuloId && buscar("articulos", e.articuloId);
   if (a) return a.cantidad > 0 ? [a] : [];
+  if (e.tipo && !TIPOS_POR_MODELO.includes(e.tipo)) {
+    const raiz = raizTipo(e.tipo), palabras = simple(e.modelo || e.que).split(/[^a-z0-9+]+/).filter(Boolean).map((p) => (p.length > 4 ? p.replace(/s$/, "") : p));
+    const tiene = (x) => { const texto = " " + simple(textoArticulo(x)).replace(/[^a-z0-9+]+/g, " ") + " "; return palabras.every((p) => texto.includes((p.length < 3 ? " " + p + " " : p))); };
+    return db.articulos.filter((x) => x.inventario === "telefonos" && x.cantidad > 0 && (raizTipo(x.categoria) === raiz || simple(x.nombre).startsWith(raiz)) && (tiene(x) || (e.modelo && sirvePara(x, e.modelo))));
+  }
   if (!e.modelo) return [];
   const clave = claveModelo(e.modelo), r = [];
   for (const seccion of e.tipo ? [seccionCompat(e.tipo)] : ["accesorios", "piezas"]) r.push(...articulosPara(clave, seccion === "piezas" ? clave : clave.replace(/ [45]g$/, ""), seccion, e.tipo || "todos").map(([x]) => x));
@@ -197,17 +213,31 @@ function editarEspera(e, inicial = {}) {
   cliente.addEventListener("change", () => { const c = buscarCliente(cliente.value); if (c?.telefono) telefono.value = c.telefono; });
   let articuloId = a.articuloId || "";
   const cual = h("p", { clase: "nota" }), que = entrada("que", a.que, { required: true, maxlength: 100, placeholder: "Cover transparente" });
-  const pintar = () => { const x = articuloId && buscar("articulos", articuloId); rellenar(cual, x ? "Avisa cuando haya: " + nombreCompleto(x) + " " : "Avisa cuando entre algo de ese tipo para ese modelo. ", x && boton("Quitar", "enlace", () => { articuloId = ""; pintar(); })); porModelo.hidden = !!x; };
-  const tipos = Object.values(SECCIONES_COMPAT).flatMap((s) => s.tipos).filter((t) => !t.startsWith("Otr"));
-  const porModelo = dos(campo("Que tipo", lista("tipo", [["", "Cualquiera"], ...tipos.map((t) => [t, t])], a.tipo || "")), campo("Para que modelo", entrada("modelo", a.modelo, { maxlength: 60, placeholder: "Samsung A54" })));
+  const tipo = lista("tipo", [["", "Cualquiera"], ...tiposEspera(a.tipo).map((t) => [t, t])], a.tipo || "");
+  const libre = () => tipo.value !== "" && !TIPOS_POR_MODELO.includes(tipo.value); // cable, cargador, cabeza... no necesitan modelo
+  const pintar = () => { const x = articuloId && buscar("articulos", articuloId); rellenar(cual, x ? "Avisa cuando haya: " + nombreCompleto(x) + " " : libre() ? "Avisa cuando haya algo de " + tipo.value + " con las palabras de " + (modelo.value.trim() ? "ese modelo. " : "lo que busca. ") : "Avisa cuando entre algo de ese tipo para ese modelo. ", x && boton("Quitar", "enlace", () => { articuloId = ""; pintar(); })); porModelo.hidden = !!x; textoModelo.textContent = libre() ? "Modelo o medida (opcional)" : "Para que modelo"; modelo.placeholder = libre() ? "Tipo C, 2 metros" : "Samsung A54"; };
+  const modelo = entrada("modelo", a.modelo, { maxlength: 60 }), textoModelo = h("span");
+  const porModelo = dos(campo("Que tipo", tipo), campo(textoModelo, modelo));
+  tipo.addEventListener("change", pintar);
+  modelo.addEventListener("input", pintar);
+  let fotos = [...(a.fotos || [])];
+  const vistas = h("div", { clase: "fotos" }), elegirFotos = h("div");
+  const pintarFotos = () => {
+    vistas.replaceChildren(...fotos.map((f, n) => h("div", null, h("img", { src: f, alt: "Foto " + (n + 1), onclick: () => verFoto(f, a.que || "Foto") }), boton("Quitar", "secundario", () => { fotos.splice(n, 1); pintarFotos(); tocado(); }))));
+    elegirFotos.hidden = fotos.length >= FOTOS_ESPERA;
+  };
+  const tocado = () => vistas.dispatchEvent(new Event("input", { bubbles: true })); // para que avise si se cierra sin guardar
+  elegirFotos.append(botonesFoto(async (archivo) => { if (fotos.length >= FOTOS_ESPERA) return mostrarAviso("Caben " + FOTOS_ESPERA + " fotos"); fotos.push(await reducirImagen(archivo, 480, 0.7)); pintarFotos(); tocado(); }, true));
+  pintarFotos();
   const f = formulario({
     titulo: e ? "Editar espera" : "Anotar en lista de espera",
     campos: [dos(campo("Cliente", cliente), campo("Telefono (WhatsApp)", telefono)), h("datalist", { id: "clientes-espera" }, db.clientes.map((c) => h("option", { value: c.nombre }))), campo("Que busca", que), porModelo, cual,
-      boton("Elegir un articulo del inventario", "secundario", async () => { const x = await elegirArticulo({ titulo: "Que esta esperando" }); if (x) { articuloId = x.id; if (!que.value) que.value = nombreCompleto(x); pintar(); } }), campo("Nota", entrada("nota", a.nota))],
+      boton("Elegir un articulo del inventario", "secundario", async () => { const x = await elegirArticulo({ titulo: "Que esta esperando" }); if (x) { articuloId = x.id; if (!que.value) que.value = nombreCompleto(x); pintar(); } }), campo("Nota", entrada("nota", a.nota, { maxlength: 300, placeholder: "Color, forma, para cuando lo quiere" })),
+      h("div", { clase: "campo" }, h("span", null, "Fotos de lo que busca (hasta " + FOTOS_ESPERA + ")"), elegirFotos, vistas)],
     extra: e && boton("Eliminar", "secundario peligro", async () => { if (await confirmar("Quitar a " + e.cliente + " de la lista?", "Quitar", true)) { await guardar({}, { espera: [e.id] }); refrescar(); f.cerrar(); } }),
     async alGuardar(d) {
-      if (!articuloId && !d.modelo) { await avisar("Escribe el modelo o elige el articulo: asi la app sabe cuando llego."); return false; }
-      await guardar({ espera: [{ ...(e ? buscar("espera", e.id) : { id: nuevoId(), fecha: ahoraISO(), estado: "esperando", usuario: usuarioNombre() }), cliente: d.cliente, telefono: d.telefono, que: d.que, tipo: articuloId ? "" : d.tipo, modelo: articuloId ? "" : d.modelo, articuloId, nota: d.nota }] });
+      if (!articuloId && !d.modelo && !libre()) { await avisar("Escribe el modelo o elige el articulo: asi la app sabe cuando llego."); return false; }
+      await guardar({ espera: [{ ...(e ? buscar("espera", e.id) : { id: nuevoId(), fecha: ahoraISO(), estado: "esperando", usuario: usuarioNombre() }), cliente: d.cliente, telefono: d.telefono, que: d.que, tipo: articuloId ? "" : d.tipo, modelo: articuloId ? "" : d.modelo, articuloId, nota: d.nota, fotos }] });
       refrescar();
       if (!e) mostrarAviso("Anotado. La app avisa en el panel cuando llegue.");
     },
@@ -228,7 +258,7 @@ VISTAS.espera = {
       rellenar(resumen, top.length > 0 && h("p", { clase: "nota-aviso" }, icono("compras"), "Lo mas pedido: " + top.map(([n, t]) => t + " (" + n + ")").join(", ")));
       listaPorPartes(caja, filas.sort(([a, x], [b, y]) => (y.length > 0) - (x.length > 0) || Date.parse(b.fecha) - Date.parse(a.fecha)), ([e, hay]) => h("article", { clase: "ficha" + (hay.length && e.estado === "esperando" ? " borde-verde orden" : "") },
         h("div", { clase: "ficha-cabeza" }, h("div", null, h("strong", null, e.cliente), h("small", null, e.telefono + ". Desde " + formatoDia(e.fecha))), pastilla(...(hay.length && e.estado === "esperando" ? ["Ya llego", "verde"] : ESTADOS_ESPERA[e.estado]))),
-        h("p", null, e.que + (e.modelo ? " para " + e.modelo : "")), e.nota && h("small", null, e.nota), hay.length > 0 && h("small", null, "Tienes: " + hay.slice(0, 4).map((x) => nombreCompleto(x) + " (" + x.cantidad + ")").join(", ")),
+        h("p", null, e.que + (e.modelo ? " para " + e.modelo : "")), e.tipo && h("p", null, pastilla(e.tipo, "azul")), e.nota && h("small", null, e.nota), e.fotos?.length > 0 && h("div", { clase: "fotos chicas" }, e.fotos.map((f, n) => h("img", { src: f, alt: "Foto " + (n + 1) + " de lo que busca " + e.cliente, loading: "lazy", onclick: () => verFoto(f, e.que) }))), hay.length > 0 && h("small", null, "Tienes: " + hay.slice(0, 4).map((x) => nombreCompleto(x) + " (" + x.cantidad + ")").join(", ")),
         h("div", { clase: "acciones" }, e.estado !== "cerrada" && hay.length > 0 && boton("Avisar", "verde", async () => {
           if (await abrirWhatsApp(e.telefono, "Hola " + e.cliente + ", le escribimos de " + cfg.negocio.nombre + ". Ya nos llego lo que buscaba: " + e.que + (e.modelo ? " para " + e.modelo : "") + ". Se lo guardamos?")) cambiar(e, "avisado");
         }, "whatsapp"), e.estado !== "cerrada" && boton("Ya lo compro o no quiere", "secundario", () => cambiar(e, "cerrada")), e.estado === "cerrada" && boton("Volver a esperar", "secundario", () => cambiar(e, "esperando")), boton("Editar", "secundario", () => editarEspera(e)))),

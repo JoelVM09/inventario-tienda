@@ -13,7 +13,7 @@ const ORDENES = {
   ubicacion: (a, b) => (a.ubicacion || "zzz").localeCompare(b.ubicacion || "zzz", "es", { numeric: true }) || porNombre(a, b),
 };
 const CONDICIONES = [["nuevo", "Nuevo"], ["usado", "Usado"], ["recuperada", "Recuperado de otro equipo"]];
-const textoArticulo = (a) => [a.nombre, a.variante, a.sku, a.categoria, a.modelos, a.ubicacion, a.comentario, a.imeis.map((i) => i.imei).join(" ")].join(" ");
+const textoArticulo = (a) => [a.nombre, a.variante, a.sku, a.categoria, a.modelos, a.ubicacion, a.comentario, a.imeis.map((i) => [i.imei, i.color, i.gb].filter(Boolean).join(" ")).join(" ")].join(" ");
 const sinPrecio = (a) => seVende(a) && (a.precio === 0 || (a.costo === 0 && a.condicion !== "recuperada")); // una pieza recuperada si puede costar 0
 
 // Codigo automatico: VM00012, y con cuentas en la nube VMA00012 (la letra es de este equipo, asi dos sin internet no repiten)
@@ -146,6 +146,7 @@ function tarjetaArticulo(a) {
         a.sku && h("span", null, "SKU " + a.sku)),
       a.comentario && h("p", { clase: "comentario" }, icono("comentario"), a.comentario),
       a.inventario === "piezas" && a.modelos && h("p", { clase: "comentario" }, icono("compat"), "Sirve para " + a.modelos),
+      resumenTelefonos(a) && h("p", { clase: "comentario" }, icono("compat"), resumenTelefonos(a)),
       h("div", { clase: "tarjeta-fila" },
         seVende(a) && h("strong", { clase: "precio" }, a.precio === 0 ? "Sin precio" : moneda(a.precio)),
         a.inventario === "piezas" && a.precio > 0 && h("small", null, "con instalacion"),
@@ -224,6 +225,7 @@ VISTAS.inventario = {
         puede("editar") && boton(vende ? "+ Nuevo articulo" : "+ Nuevo consumible", "", () => editarArticulo()),
         vende && puede("editar") && boton("Variantes", "secundario", crearVariantes),
         vende && puede("editar") && boton("Combos", "secundario", verCombos),
+        invActivo === "piezas" && puede(VISTAS.porprobar.permiso) && boton("Por probar (" + pruebas().reduce((s, d) => s + sinProbar(d).length, 0) + ")", "secundario", () => { location.hash = "#/porprobar"; }),
         boton("Mas opciones", "secundario", masDelInventario));
       const todos = db.articulos.filter((a) => a.inventario === invActivo);
       const usadas = [...new Set([...cfg.categorias[invActivo], ...todos.map((a) => a.categoria)])];
@@ -266,6 +268,36 @@ VISTAS.inventario = {
   },
 };
 
+// ----- Telefonos por IMEI: una fila por telefono, con su color y sus GB -----
+const conGB = (t) => (/^\d+$/.test(t.trim()) ? t.trim() + " GB" : t.trim()); // "128" -> "128 GB"
+function zonaTelefonos(iniciales = [], alCambiar = () => {}) {
+  const caja = h("div", { clase: "lista" }), filas = [];
+  const cambio = () => { alCambiar(leer().length); caja.dispatchEvent(new Event("input", { bubbles: true })); };
+  const leer = () => { // sin filas vacias ni IMEI repetidos
+    const m = new Map();
+    for (const f of filas) { const imei = f.imei.value.trim(); if (imei && !m.has(imei)) { const { color, gb, ...resto } = f.base; m.set(imei, { ...resto, imei, ...(f.color.value.trim() && { color: f.color.value.trim() }), ...(f.gb.value.trim() && { gb: conGB(f.gb.value) }) }); } }
+    return [...m.values()];
+  };
+  const fila = (base = {}) => {
+    const n = { "aria-label": "IMEI", maxlength: 40, autocomplete: "off", type: "text" };
+    const f = { base, imei: h("input", { ...n, value: base.imei || "", placeholder: "IMEI", inputmode: "numeric" }), color: h("input", { ...n, "aria-label": "Color", value: base.color || "", placeholder: "Color", list: "colores-telefono" }), gb: h("input", { ...n, "aria-label": "GB", value: base.gb || "", placeholder: "GB", list: "gb-telefono" }) };
+    // Un lector de codigo escribe el IMEI y pulsa Enter: pasa a la fila siguiente en vez de guardar
+    f.imei.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); const s = filas[filas.indexOf(f) + 1] || agregarFila(); s.imei.focus(); } });
+    // Pegar varios de una vez: uno por linea o separados por coma
+    f.imei.addEventListener("paste", (ev) => { const varios = separarComas(ev.clipboardData?.getData("text")); if (varios.length < 2) return; ev.preventDefault(); f.imei.value = varios[0]; for (const x of varios.slice(1)) agregarFila({ imei: x }); cambio(); });
+    f.nodo = h("div", { clase: "telefono" }, f.imei, f.color, f.gb, h("button", { type: "button", clase: "secundario", "aria-label": "Quitar este telefono", onclick: () => { filas.splice(filas.indexOf(f), 1); f.nodo.remove(); if (!filas.length) agregarFila(); cambio(); } }, "\u00d7"));
+    return f;
+  };
+  const agregarFila = (base) => { const f = fila(base); filas.push(f); caja.append(f.nodo); return f; };
+  for (const x of iniciales) agregarFila(x);
+  if (!filas.length) agregarFila();
+  caja.addEventListener("input", (ev) => { if (ev.target !== caja) alCambiar(leer().length); });
+  const colores = [...new Set([...db.articulos.flatMap((a) => a.imeis.map((i) => i.color)), "Negro", "Blanco", "Azul", "Dorado", "Plateado", "Gris", "Rojo", "Verde", "Morado", "Rosado"].filter(Boolean))];
+  const nodo = h("div", { clase: "campo" }, h("span", null, "Telefonos: IMEI, color y GB"), caja, h("datalist", { id: "colores-telefono" }, colores.map((c) => h("option", { value: c }))), h("datalist", { id: "gb-telefono" }, ["32 GB", "64 GB", "128 GB", "256 GB", "512 GB", "1 TB"].map((g) => h("option", { value: g }))),
+    boton("+ Otro telefono", "secundario", () => agregarFila().imei.focus()), h("small", null, "La cantidad se calcula sola: una fila por telefono. El color y los GB son opcionales. Puedes pegar varios IMEI juntos."));
+  return { nodo, leer };
+}
+
 // ----- Formulario de articulo -----
 function editarArticulo(original, inicial = {}) {
   const a = normalizar({ nombre: "", cantidad: 0, precio: 0, inventario: invActivo, ...inicial, ...(original ? buscar("articulos", original.id) : {}) });
@@ -283,17 +315,15 @@ function editarArticulo(original, inicial = {}) {
   pintarFoto();
 
   const cantidad = entradaEntero("cantidad", a.cantidad, { required: true });
-  const imeis = area("imeis", a.imeis.map((i) => i.imei).join("\n"), { rows: 4, maxlength: 20000, placeholder: "Un IMEI por linea" });
-  const zonaImeis = campo("IMEI de cada telefono", imeis, "La cantidad se calcula sola: un IMEI por linea.");
+  const telefonos = zonaTelefonos(a.imeis, () => contarImeis());
   const porImei = marca("porImei", "Vender por IMEI (telefonos)", a.porImei);
   const casilla = porImei.querySelector("input");
   const contarImeis = () => {
-    zonaImeis.hidden = !casilla.checked;
+    telefonos.nodo.hidden = !casilla.checked;
     cantidad.readOnly = casilla.checked;
-    if (casilla.checked) cantidad.value = separarComas(imeis.value).length;
+    if (casilla.checked) cantidad.value = telefonos.leer().length;
   };
   casilla.addEventListener("change", contarImeis);
-  imeis.addEventListener("input", contarImeis);
   contarImeis();
 
   const nuevaCategoria = boton("+ Categoria", "secundario", async () => {
@@ -339,7 +369,7 @@ function editarArticulo(original, inicial = {}) {
           campo("Garantia al vender (dias)", entradaEntero("garantiaDias", a.garantiaDias), a.garantiaDias ? "" : "En 0 usa la general de Ajustes (" + garantiaDe(a, pieza) + ").")),
         dos(campo("Condicion", lista("condicion", CONDICIONES, a.condicion)),
           campo("Viene de (equipo de origen)", entrada("origen", a.origen, { maxlength: 100, placeholder: "iPhone 8 con placa dañada" }))),
-        !pieza && marca("oculto", "No mostrar en el catalogo para clientes", a.oculto), porImei, zonaImeis),
+        !pieza && marca("oculto", "No mostrar en el catalogo para clientes", a.oculto), porImei, telefonos.nodo),
       a.lote?.hasta && h("p", { clase: "nota" }, "Garantia del proveedor " + a.lote.proveedor + ": del " + formatoDia(a.lote.desde) + " al " + formatoDia(a.lote.hasta) + "."),
     ],
     extra: original && [
@@ -354,12 +384,12 @@ function editarArticulo(original, inicial = {}) {
         await avisar("Ya existe otro articulo con ese SKU.");
         return false;
       }
-      const antes = d.porImei ? a.imeis.map((i) => i.imei) : [];
-      const escritos = d.porImei ? separarComas(d.imeis) : [];
-      // si no los tocaste, valen los de ahora (pudo venderse uno en otro equipo mientras editabas)
-      const listaImeis = actual && d.porImei && a.porImei && antes.join() === escritos.join() ? actual.imeis.map((i) => i.imei) : escritos;
+      // Mientras editabas pudo venderse uno o entrar otro en otro equipo: el vendido no vuelve y el nuevo no se pierde
+      const esta = (l, imei) => l.some((x) => x.imei === imei);
+      const listaImeis = !d.porImei ? [] : telefonos.leer().filter((x) => !(actual && esta(a.imeis, x.imei) && !esta(actual.imeis, x.imei)));
+      if (d.porImei && actual) listaImeis.push(...actual.imeis.filter((x) => !esta(a.imeis, x.imei) && !esta(listaImeis, x.imei)));
       const escrita = Math.round(numero(d.cantidad));
-      const repetido = listaImeis.find((i) => db.articulos.some((x) => x.id !== actual?.id && x.imeis.some((y) => y.imei === i)));
+      const repetido = listaImeis.map((x) => x.imei).find((i) => db.articulos.some((x) => x.id !== actual?.id && x.imeis.some((y) => y.imei === i)));
       if (repetido) { await avisar("El IMEI " + repetido + " ya esta en otro articulo."); return false; }
       const nuevo = normalizar({
         ...(actual || { id: nuevoId(), inventario: a.inventario, familia: a.familia }),
@@ -367,7 +397,7 @@ function editarArticulo(original, inicial = {}) {
         cantidad: actual && escrita === a.cantidad ? actual.cantidad : Math.max(0, escrita), minimo: Math.max(0, Math.round(numero(d.minimo))),
         costo: d.costo === undefined ? a.costo : r2(numero(d.costo)), precio: r2(numero(d.precio)),
         modelos: separarComas(d.modelos).join(", "), variante: d.variante ?? a.variante, garantiaDias: Math.round(numero(d.garantiaDias)),
-        condicion: d.condicion ?? a.condicion, origen: d.origen ?? a.origen, porImei: !!d.porImei, imeis: listaImeis.map((imei) => ({ imei })), ...(d.oculto !== undefined && { oculto: d.oculto }),
+        condicion: d.condicion ?? a.condicion, origen: d.origen ?? a.origen, porImei: !!d.porImei, imeis: listaImeis, ...(d.oculto !== undefined && { oculto: d.oculto }),
       });
       const igual = (!actual || claveArticulo(actual) !== claveArticulo(nuevo)) && articuloIgual(nuevo);
       if (igual) {
@@ -431,7 +461,7 @@ function zonaArticulos({ titulo, texto, inventario, filtro = () => true, alCambi
   const caja = h("div", { clase: "lista" });
   const total = () => sumar(lineas, (l) => l.precio * l.cantidad);
   const pintar = () => {
-    caja.replaceChildren(...lineas.map((l, n) => h("div", { clase: "renglon" }, h("span", null, l.nombre, h("small", null, moneda(l.precio) + " c/u" + (l.imeis ? ", IMEI " + l.imeis[0] : ""))),
+    caja.replaceChildren(...lineas.map((l, n) => h("div", { clase: "renglon" }, h("span", null, l.nombre, h("small", null, moneda(l.precio) + " c/u" + (l.imeis ? ", IMEI " + textoTelefono(l.telefono) : ""))),
       !l.imeis && h("input", { type: "number", min: 1, max: buscar("articulos", l.id).cantidad, step: 1, value: l.cantidad, "aria-label": "Cantidad de " + l.nombre,
         onchange: (ev) => { l.cantidad = Math.min(buscar("articulos", l.id).cantidad, Math.max(1, Math.round(numero(ev.target.value)))); pintar(); } }),
       boton("Quitar", "secundario", () => { lineas.splice(n, 1); pintar(); }))));
@@ -440,13 +470,14 @@ function zonaArticulos({ titulo, texto, inventario, filtro = () => true, alCambi
   const poner = async () => {
     const a = await elegirArticulo({ titulo, inventario, filtro: (x) => x.cantidad > 0 && filtro(x) && !lineas.some((l) => l.id === x.id), detalle: (x) => moneda(x.precio) + ", quedan " + x.cantidad });
     if (!a) return;
-    let imeis;
+    let imeis, telefono;
     if (a.porImei) {
-      const cual = a.imeis.length === 1 ? a.imeis[0].imei : await preguntar("Cual telefono?", h("p", { clase: "nota" }, nombreCompleto(a)), a.imeis.map((i) => [i.imei, "secundario", i.imei]));
+      const cual = a.imeis.length === 1 ? a.imeis[0].imei : await preguntar("Cual telefono?", h("p", { clase: "nota" }, nombreCompleto(a)), a.imeis.map((i) => [textoTelefono(i), "secundario", i.imei]));
       if (!cual) return;
       imeis = [cual];
+      telefono = a.imeis.find((i) => i.imei === cual);
     }
-    lineas.push({ id: a.id, nombre: nombreCompleto(a), cantidad: 1, precio: a.precio, ...(imeis && { imeis }) });
+    lineas.push({ id: a.id, nombre: nombreCompleto(a), cantidad: 1, precio: a.precio, ...(imeis && { imeis, telefono }) });
     pintar();
     caja.dispatchEvent(new Event("input", { bubbles: true }));
   };
@@ -458,6 +489,7 @@ const MAX_VARIANTES = 100;
 function crearVariantes() {
   const propios = new Map(); // variante -> lo que se escribio solo para ella: { costo, precio, cantidad, imagen }
   const cuenta = h("p", { clase: "nota" }), caja = h("div", { clase: "lista" });
+  const modelos = campoModelos("", "Se le ponen a todas. Para forros: escribe el modelo aqui y cada diseño en la opcion 1.");
   const combinar = (d) => {
     const a = separarComas(d.uno), b = separarComas(d.otra);
     return b.length ? a.flatMap((x) => b.map((y) => x + ", " + y)) : a;
@@ -486,11 +518,11 @@ function crearVariantes() {
       h("p", { clase: "nota" }, "Ejemplo: colores Negro, Azul y capacidades 64 GB, 128 GB crean 4 articulos."),
       campo("Nombre del producto", entrada("nombre", "", { required: true, maxlength: 80 })),
       campo("Categoria", lista("categoria", cfg.categorias[invActivo])),
-      campo("Opcion 1 (colores)", entrada("uno", "", { required: true, maxlength: 400, placeholder: "Negro, Azul, Rojo" })),
+      campo("Opcion 1 (colores o diseños)", entrada("uno", "", { required: true, maxlength: 400, placeholder: "Negro, Azul, Rojo" })),
       campo("Opcion 2 (modelo, talla o capacidad)", entrada("otra", "", { maxlength: 400, placeholder: "64 GB, 128 GB" })),
       dos(campo("Precio de compra", entradaDinero("costo", 0, { required: true })), campo(nombrePrecio(invActivo), entradaDinero("precio", 0, { required: true }))),
       dos(campo("Cantidad de cada una", entradaEntero("cantidad", 0, { required: true })), campo("Stock minimo", entradaEntero("minimo", 0, { required: true }))),
-      campo("Ubicacion en la tienda", entrada("ubicacion", "", { maxlength: 60 })), cuenta, caja,
+      campo("Ubicacion en la tienda", entrada("ubicacion", "", { maxlength: 60 })), modelos.nodo, cuenta, caja,
     ],
     async alGuardar(d) {
       const variantes = combinar(d);
@@ -500,7 +532,7 @@ function crearVariantes() {
       for (const variante of variantes) {
         const p = propios.get(variante) || {}, valor = (clave) => Math.max(0, numero(p[clave] === undefined || p[clave] === "" ? d[clave] : p[clave]));
         const a = normalizar({
-          id: nuevoId(), inventario: invActivo, nombre: d.nombre, familia: d.nombre, variante, categoria: d.categoria, ubicacion: d.ubicacion, imagen: p.imagen || "", sku: nuevoSku(articulos),
+          id: nuevoId(), inventario: invActivo, nombre: d.nombre, familia: d.nombre, variante, categoria: d.categoria, ubicacion: d.ubicacion, imagen: p.imagen || "", sku: nuevoSku(articulos), modelos: separarComas(d.modelos).join(", "),
           costo: r2(valor("costo")), precio: r2(valor("precio")), cantidad: Math.round(valor("cantidad")), minimo: Math.round(numero(d.minimo)),
         });
         if (articuloIgual(a)) existen.push(variante); else articulos.push(a);
@@ -759,5 +791,6 @@ function exportarInventario() {
       ...db.articulos.filter((a) => a.inventario === inv).sort(porNombre).map((a) => [a.nombre, a.variante, a.categoria, a.sku, a.ubicacion, a.cantidad, a.minimo,
         a.costo, a.precio, r2(a.cantidad * a.costo), r2(a.cantidad * a.precio), ETIQUETAS[a.estado], a.modelos, a.comentario])],
   });
-  descargarExcel(Object.keys(INVENTARIOS).map(hoja), "inventario");
+  const porImei = db.articulos.filter((a) => a.porImei).sort(porNombre).flatMap((a) => a.imeis.map((x) => [nombreCompleto(a), x.imei, x.color || "", x.gb || "", a.costo, a.precio]));
+  descargarExcel([...Object.keys(INVENTARIOS).map(hoja), ...(porImei.length ? [{ nombre: "Telefonos por IMEI", filas: [["Telefono", "IMEI", "Color", "GB", "Precio de compra", "Precio de venta"], ...porImei] }] : [])], "inventario");
 }

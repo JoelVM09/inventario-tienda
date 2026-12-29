@@ -1,13 +1,13 @@
 // ===== 17. DINERO: fondos separados, gastos fijos y banco de precios =====
 
-// ----- Fondos: el dinero de accesorios y el de reparaciones, cada uno por su lado -----
-// La caja cuenta el efectivo de accesorios y lo general; el de reparaciones se guarda aparte.
+// ----- Fondos: el dinero de accesorios, el de telefonos y el de reparaciones, cada uno por su lado -----
+// La caja cuenta el efectivo de accesorios y lo general; el de telefonos y el de reparaciones se guardan aparte.
 function zonaFondos() {
   if (!puedeVerFondos()) return null;
   const s = saldoFondos(), sinPoner = !db.dinero.some((d) => d.tipo === "fondo");
   return h("section", { clase: "ficha" }, h("h3", null, "Dinero de cada area"),
     h("div", { clase: "datos" }, Object.entries(AREAS).map(([id, nombre]) => dato(nombre, moneda(s[id]), s[id] < 0 ? "malo" : ""))),
-    h("small", null, "Las ordenes de piezas se pagan con lo de reparaciones y las de accesorios con lo de ventas. General es lo que comparten, como el alquiler."),
+    h("small", null, "Cada compra se paga con lo suyo: las piezas con lo de reparaciones, los telefonos con lo de telefonos y los accesorios con lo de ventas. General es lo que comparten, como el alquiler."),
     sinPoner && h("p", { clase: "nota-aviso" }, icono("alerta"), "Sale de sumar todo lo anotado en la app. Para empezar bien, pon cuanto hay hoy en cada una."),
     h("div", { clase: "acciones" }, puede("turno") && boton("Pasar dinero de una a otra", "secundario", traspasar), puede("ajustes") && boton("Poner cuanto hay", "secundario", ponerFondos)));
 }

@@ -6,7 +6,8 @@ const CLAVE_PEDIDO = "vm_pedido";
 let datosCat = null;
 let pedido = new Map(); // id -> cantidad
 try { pedido = new Map(JSON.parse(sessionStorage.getItem(CLAVE_PEDIDO)) || []); } catch {}
-const filtroCat = { modelo: new URLSearchParams(location.search).get("m") || "", categoria: "" };
+const direccion = new URLSearchParams(location.search);
+const filtroCat = { modelo: direccion.get("m") || "", categoria: "", ver: direccion.get("ver") === "forros" ? "forros" : "todo", marca: "", cual: "" }; // marca y cual: donde vas en la biblioteca de forros
 const fotosCat = new Map(); // id -> imagen
 
 async function pedirNube(nombre, cuerpo) {
@@ -86,6 +87,35 @@ function verPedido() {
   pintar();
 }
 
+// ----- Biblioteca de forros: marca, modelo y diseños -----
+const MARCAS = [["iPhone", /^(apple )?iphone/], ["Samsung", /^samsung|^[asmjf]\d{1,2}[a-z]*( |$)/], ["Xiaomi, Redmi y Poco", /^(xiaomi|redmi|poco|mi )/], ["Motorola", /^moto/], ["Tecno", /^(tecno|spark|camon|pova|phantom)/], ["Infinix", /^infinix/], ["Huawei", /^huawei/], ["Honor", /^honor/],
+  ["LG", /^lg/], ["ZTE", /^zte/], ["Oppo", /^oppo/], ["Realme", /^realme/], ["Vivo", /^vivo/], ["Google Pixel", /^(google|pixel)/], ["OnePlus", /^one ?plus/], ["Nokia", /^nokia/], ["TCL", /^tcl/], ["Alcatel", /^alcatel/]];
+const OTRAS = "Otros forros";
+const marcaDe = (modelo) => MARCAS.find(([, r]) => r.test(claveModelo(modelo)))?.[0] || OTRAS;
+// marca -> modelo -> forros. El modelo sale de "Modelos compatibles"; si esta vacio, se busca en el nombre del articulo
+function biblioteca(conocidos) {
+  const marcas = new Map();
+  for (const a of datosCat.articulos.filter((x) => tipoCat(x) === "Cover")) {
+    const suyos = separarComas(a.modelos), modelos = suyos.length ? suyos : conocidos.filter((m) => sirvePara(a, m));
+    for (const m of modelos.length ? modelos : [OTRAS]) {
+      const marca = m === OTRAS ? OTRAS : marcaDe(m), clave = claveModelo(m);
+      if (!marcas.has(marca)) marcas.set(marca, new Map());
+      const g = marcas.get(marca);
+      if (!g.has(clave)) g.set(clave, { nombre: m, forros: [] });
+      if (!g.get(clave).forros.includes(a)) g.get(clave).forros.push(a);
+    }
+  }
+  return new Map([...marcas].sort(([a], [b]) => (a === OTRAS) - (b === OTRAS) || MARCAS.findIndex(([n]) => n === a) - MARCAS.findIndex(([n]) => n === b)));
+}
+function marcoFoto(a) {
+  const marco = h("div", { clase: "cat-foto", data: { id: a.id }, onclick: () => fotosCat.has(a.id) && verFoto(fotosCat.get(a.id), nombreCat(a)) }, fotosCat.has(a.id) ? h("img", { src: fotosCat.get(a.id), alt: "" }) : icono("inventario"));
+  if (a.foto && !fotosCat.has(a.id)) vigia.observe(marco);
+  return marco;
+}
+const tarjetaCat = ([a, por]) => h("article", { clase: "cat-articulo" }, marcoFoto(a), h("div", null, h("strong", null, nombreCat(a)), a.condicion === "usado" && pastilla("Usado", "ambar"), a.modelos && h("small", null, "Para " + separarComas(a.modelos).slice(0, 4).join(", ") + (separarComas(a.modelos).length > 4 ? " y mas" : "")), por !== "si" && h("small", { clase: "cat-sirve" }, por)),
+  h("div", { clase: "cat-pie" }, h("b", null, conPrecio(a) ? moneda(a.precio) : "Consultar"), botonesCantidad(a)));
+const disenos = (n) => plural(n, "diseño", "diseños");
+
 let pintarLista = () => {};
 function pintarCatalogo() {
   const n = datosCat.negocio;
@@ -94,27 +124,48 @@ function pintarCatalogo() {
   const modelos = [...new Set([...datosCat.articulos.flatMap((a) => separarComas(a.modelos)), ...datosCat.compat.flatMap((c) => c.modelos)])].sort((a, b) => a.localeCompare(b, "es", { numeric: true }));
   const texto = h("input", { type: "search", value: filtroCat.modelo, list: "modelos-cat", placeholder: "Tu telefono: iPhone 13, Samsung A54", "aria-label": "Modelo de tu telefono" });
   const chips = h("div", { clase: "chips deslizar cat-chips" }), caja = h("div", { clase: "cat-rejilla" }), titulo = h("p", { clase: "nota", role: "status" });
+  const libros = biblioteca(modelos), ruta = h("nav", { clase: "cat-ruta", "aria-label": "Forros" });
+  if (!libros.size) filtroCat.ver = "todo";
+  const ira = (marca, cual) => { Object.assign(filtroCat, { marca, cual }); pintarLista(); window.scrollTo(0, 0); };
+  // Sin escribir un modelo se entra por marca y modelo; al escribirlo salen directo sus diseños
+  const pintarForros = () => {
+    const { marca, cual } = filtroCat, grupo = libros.get(marca), elegido = grupo?.get(cual);
+    vigia.disconnect();
+    titulo.textContent = "";
+    rellenar(ruta, h("button", { type: "button", clase: "enlace", onclick: () => ira("", "") }, "Marcas"), grupo && [" / ", h("button", { type: "button", clase: "enlace", onclick: () => ira(marca, "") }, marca)], elegido && marca !== OTRAS && [" / ", h("b", null, elegido.nombre)]);
+    ruta.hidden = !grupo;
+    const opcion = (nombre, detalle, muestra, fn) => h("button", { type: "button", clase: "cat-articulo cat-opcion", onclick: fn }, marcoFoto(muestra), h("span", null, h("strong", null, nombre), h("small", null, detalle)));
+    const conFoto = (l) => l.find((a) => a.foto) || l[0];
+    if (!grupo) return listaPorPartes(caja, [...libros], ([nombre, g]) => { const todos = [...new Set([...g.values()].flatMap((x) => x.forros))]; return opcion(nombre, nombre === OTRAS ? disenos(todos.length) : plural(g.size, "modelo", "modelos") + ", " + disenos(todos.length), conFoto(todos), () => ira(nombre, nombre === OTRAS ? [...g.keys()][0] : "")); }, "No hay forros disponibles ahora mismo.");
+    if (!elegido) return listaPorPartes(caja, [...grupo].sort(([, a], [, b]) => a.nombre.localeCompare(b.nombre, "es", { numeric: true })), ([clave, g]) => opcion(g.nombre, disenos(g.forros.length), conFoto(g.forros), () => ira(marca, clave)), "No hay forros de esta marca ahora mismo.");
+    // Primero los de ese modelo y despues los de otro que la tienda ya probo que tambien le sirven
+    const otros = marca === OTRAS ? [] : datosCat.articulos.filter((a) => tipoCat(a) === "Cover" && !elegido.forros.includes(a)).map((a) => [a, paraModelo(a, elegido.nombre)]).filter(([, x]) => x);
+    titulo.textContent = marca === OTRAS ? disenos(elegido.forros.length) : disenos(elegido.forros.length) + " para " + elegido.nombre + (otros.length ? ", y " + otros.length + " de otro modelo que tambien le " + (otros.length === 1 ? "sirve" : "sirven") : "");
+    listaPorPartes(caja, [...elegido.forros.map((a) => [a, "si"]), ...otros], tarjetaCat, "No hay forros de ese modelo ahora mismo.", 30);
+  };
   pintarLista = () => {
+    const forros = filtroCat.ver === "forros";
+    chips.hidden = forros;
+    ruta.hidden = true;
+    if (forros && !filtroCat.modelo) return pintarForros();
     const clave = claveModelo(filtroCat.modelo);
-    let filas = datosCat.articulos.map((a) => [a, clave ? paraModelo(a, clave) : "si"]).filter(([, x]) => x);
+    const todos = forros ? datosCat.articulos.filter((a) => tipoCat(a) === "Cover") : datosCat.articulos;
+    let filas = todos.map((a) => [a, clave ? paraModelo(a, clave) : "si"]).filter(([, x]) => x);
     let porNombreSolo = false;
-    if (clave && filas.length === 0) { porNombreSolo = true; filas = datosCat.articulos.filter((a) => coincide(filtroCat.modelo, a.nombre, a.variante || "", a.categoria || "", a.modelos || "")).map((a) => [a, "si"]); } // "cargador", "audifono"
+    if (clave && filas.length === 0) { porNombreSolo = true; filas = todos.filter((a) => coincide(filtroCat.modelo, a.nombre, a.variante || "", a.categoria || "", a.modelos || "")).map((a) => [a, "si"]); } // "cargador", "audifono"
+    if (forros) filtroCat.categoria = "";
     const cats = [...new Set(filas.map(([a]) => a.categoria || "Otros"))].sort((a, b) => a.localeCompare(b, "es"));
     if (filtroCat.categoria && !cats.includes(filtroCat.categoria)) filtroCat.categoria = "";
     chips.replaceChildren(...["", ...cats].map((c) => h("button", { type: "button", clase: "chip", "aria-pressed": String(filtroCat.categoria === c), onclick: () => { filtroCat.categoria = c; pintarLista(); } }, h("span", null, c || "Todo"))));
     filas = filas.filter(([a]) => !filtroCat.categoria || (a.categoria || "Otros") === filtroCat.categoria).sort(([, x], [, y]) => (x !== "si") - (y !== "si"));
     titulo.textContent = clave && filas.length ? (porNombreSolo ? "Resultados de " : "Disponible para ") + filtroCat.modelo + ": " + filas.length : "";
     vigia.disconnect();
-    listaPorPartes(caja, filas, ([a, por]) => {
-      const marco = h("div", { clase: "cat-foto", data: { id: a.id } }, fotosCat.has(a.id) ? h("img", { src: fotosCat.get(a.id), alt: "" }) : icono("inventario"));
-      if (a.foto && !fotosCat.has(a.id)) vigia.observe(marco);
-      return h("article", { clase: "cat-articulo" }, marco, h("div", null, h("strong", null, nombreCat(a)), a.condicion === "usado" && pastilla("Usado", "ambar"), a.modelos && h("small", null, "Para " + separarComas(a.modelos).slice(0, 4).join(", ") + (separarComas(a.modelos).length > 4 ? " y mas" : "")), por !== "si" && h("small", { clase: "cat-sirve" }, por)),
-        h("div", { clase: "cat-pie" }, h("b", null, conPrecio(a) ? moneda(a.precio) : "Consultar"), botonesCantidad(a)));
-    }, clave ? "No tenemos nada para ese modelo ahora mismo. Escribenos y te avisamos cuando llegue." : "No hay articulos disponibles ahora mismo.", 30);
-    if (clave && filas.length === 0 && n.telefono) caja.append(boton("Preguntar por WhatsApp", "verde", () => abrirWhatsApp(n.telefono, "Hola, busco algo para " + filtroCat.modelo + ". Me avisan cuando llegue?"), "whatsapp"));
+    listaPorPartes(caja, filas, tarjetaCat, clave ? "No tenemos " + (forros ? "forros" : "nada") + " para ese modelo ahora mismo. Escribenos y te avisamos cuando llegue." : "No hay articulos disponibles ahora mismo.", 30);
+    if (clave && filas.length === 0 && n.telefono) caja.append(boton("Preguntar por WhatsApp", "verde", () => abrirWhatsApp(n.telefono, "Hola, busco " + (forros ? "un forro" : "algo") + " para " + filtroCat.modelo + ". Me avisan cuando llegue?"), "whatsapp"));
   };
   texto.addEventListener("input", esperar(() => { filtroCat.modelo = texto.value.trim(); pintarLista(); }));
-  rellenar(document.getElementById("contenido"), h("div", { clase: "cat-buscar" }, texto, h("datalist", { id: "modelos-cat" }, modelos.map((m) => h("option", { value: m })))), chips, titulo, caja);
+  rellenar(document.getElementById("contenido"), h("div", { clase: "cat-buscar" }, texto, h("datalist", { id: "modelos-cat" }, modelos.map((m) => h("option", { value: m })))),
+    libros.size > 0 && pestanas([["todo", "Todo"], ["forros", "Forros por modelo"]], filtroCat.ver, (v) => { Object.assign(filtroCat, { ver: v, marca: "", cual: "" }); pintarLista(); }), chips, ruta, titulo, caja);
   pintarLista();
   pintarBarra();
 }

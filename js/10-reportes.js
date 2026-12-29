@@ -6,7 +6,7 @@ function calcularReporte(periodo) {
   const ventas = db.ventas.filter((v) => !v.anulada && enRango(v.fecha, rango));
   // una reparacion cuenta el dia que se entrega (o se cancela, si dejo un cobro de diagnostico)
   const ordenes = db.ordenes.filter((o) => !enTaller(o) && o.fechaEntrega && enRango(o.fechaEntrega, rango));
-  const gastos = db.dinero.filter((d) => d.tipo === "gasto" && !d.anulado && enRango(d.fecha, rango));
+  const gastos = [...db.dinero.filter((d) => d.tipo === "gasto" && !d.anulado), ...perdidasPrueba()].filter((d) => enRango(d.fecha, rango)); // las piezas que salieron malas cuentan como gasto
   const r = {
     ventas, ordenes, gastos,
     ingresoVentas: sumar(ventas, netoVenta), ingresoOrdenes: sumar(ordenes, (o) => o.precio),
@@ -20,9 +20,9 @@ function calcularReporte(periodo) {
   r.costo = r2(r.ingresos - sumar(r.sinCosto, netoVenta) - r.bruta);
   r.real = r2(r.bruta - r.totalGastos - r.comisiones);
 
-  // Lo mismo, separado: lo que deja la tienda y lo que deja el taller. Una pieza instalada desde la caja es del taller.
+  // Lo mismo, separado: lo que dejan los accesorios, los telefonos y el taller. Una pieza instalada desde la caja es del taller.
   const nueva = () => ({ ingresos: 0, bruta: 0, comisiones: 0, gastos: 0, neta: 0 });
-  r.areas = { ventas: nueva(), reparaciones: nueva(), general: nueva() };
+  r.areas = porAreas(nueva);
   const mas = (area, campo, n) => { r.areas[area][campo] = r2(r.areas[area][campo] + n); };
   for (const v of ventas) {
     const conCosto = gananciaDeVenta(v) !== null;
@@ -38,7 +38,7 @@ function calcularReporte(periodo) {
   for (const a of Object.values(r.areas)) a.neta = r2(a.bruta - a.comisiones - a.gastos);
 
   // De donde sale la ganancia final, renglon por renglon (ver verDesglose)
-  const d = r.desglose = { ventas: 0, reparaciones: 0, devoluciones: 0, mercancia: 0, piezas: sumar(ordenes, costoPiezas), sinCosto: 0 };
+  const d = r.desglose = { ventas: 0, celulares: 0, reparaciones: 0, devoluciones: 0, mercancia: 0, piezas: sumar(ordenes, costoPiezas), sinCosto: 0 };
   d.reparaciones = r.ingresoOrdenes;
   for (const v of ventas) {
     const conCosto = gananciaDeVenta(v) !== null;
@@ -47,10 +47,12 @@ function calcularReporte(periodo) {
       d[area] = r2(d[area] + i.precio * i.cantidad);
       d.devoluciones = r2(d.devoluciones + i.precio * devueltas);
       if (!conCosto) d.sinCosto = r2(d.sinCosto + i.precio * (i.cantidad - devueltas)); // no se sabe cuanto costo: no cuenta en la ganancia
-      else if (area === "ventas") d.mercancia = r2(d.mercancia + costoItem(i));
+      else if (area !== "reparaciones") d.mercancia = r2(d.mercancia + costoItem(i));
       else d.piezas = r2(d.piezas + costoItem(i));
     }
   }
+
+  r.telefonosDeAntes = ventas.some((v) => v.items.some((i) => areaItem(v, i) === "ventas" && esCelular(i)));
 
   // Agrupa sumando: agrupar(lista, clave, { campo: funcion })
   const agrupar = (lista, clave, campos) => {
@@ -94,7 +96,7 @@ function calcularReporte(periodo) {
 
 // La ganancia final, paso por paso. Se abre tocando la ganancia del mes en el panel o en el reporte.
 const lineasDesglose = (r) => [
-  ["Ingresos por ventas", r.desglose.ventas], ["Ingresos por reparaciones", r.desglose.reparaciones], ["Costos de mercancia", -r.desglose.mercancia], ["Costos de piezas utilizadas", -r.desglose.piezas],
+  ["Ingresos por ventas", r.desglose.ventas], ...(r.desglose.celulares ? [["Ingresos por telefonos", r.desglose.celulares]] : []), ["Ingresos por reparaciones", r.desglose.reparaciones], ["Costos de mercancia", -r.desglose.mercancia], ["Costos de piezas utilizadas", -r.desglose.piezas],
   ["Gastos operativos", -r.totalGastos], ["Comisiones", -r.comisiones], ["Devoluciones", -r.desglose.devoluciones], ...(r.desglose.sinCosto ? [["Ventas sin precio de compra (no se sabe su ganancia)", -r.desglose.sinCosto]] : []),
 ];
 function verDesglose(periodo) {
@@ -132,12 +134,13 @@ function barras(titulo, filas, valor, texto, vacio = "Sin datos en este periodo.
     filas.length > cuantas && h("small", null, "Y " + (filas.length - cuantas) + " mas en el Excel."));
 }
 
-// Ganancia neta de cada area, una al lado de la otra
+// Ganancia neta de cada area, una al lado de la otra. Las tres menos lo general dan la ganancia real.
 function gananciaPorArea(r) {
   const columna = (titulo, a) => h("section", { clase: "ficha" }, h("h3", null, titulo), h("div", { clase: "resultado-grande" }, h("span", null, "Ganancia neta"), h("strong", { clase: a.neta < 0 ? "malo" : "" }, moneda(a.neta))),
     h("div", { clase: "cuentas" }, h("p", null, "Ingresos", h("b", null, moneda(a.ingresos))), h("p", null, "Ganancia bruta", h("b", null, moneda(a.bruta))), h("p", null, "Comisiones", h("b", null, moneda(-a.comisiones))), h("p", null, "Gastos propios", h("b", null, moneda(-a.gastos)))));
-  return [h("div", { clase: "columnas" }, columna("Ventas de accesorios y telefonos", r.areas.ventas), columna("Reparaciones y piezas", r.areas.reparaciones)),
-    r.areas.general.gastos !== 0 && h("p", { clase: "nota" }, "Gastos generales, que no son de una sola parte: " + moneda(r.areas.general.gastos) + ". Ganancia real = " + moneda(r.areas.ventas.neta) + " + " + moneda(r.areas.reparaciones.neta) + " - " + moneda(r.areas.general.gastos) + ".")];
+  return [h("div", { clase: "columnas" }, columna("Accesorios y ventas", r.areas.ventas), columna("Telefonos", r.areas.celulares), columna("Reparaciones y piezas", r.areas.reparaciones)),
+    r.telefonosDeAntes && h("p", { clase: "nota" }, "Los telefonos vendidos antes de separar esta area siguen contados en Accesorios y ventas."),
+    r.areas.general.gastos !== 0 && h("p", { clase: "nota" }, "Gastos generales, que no son de una sola parte: " + moneda(r.areas.general.gastos) + ". Ganancia real = " + moneda(r.areas.ventas.neta) + " + " + moneda(r.areas.celulares.neta) + " + " + moneda(r.areas.reparaciones.neta) + " - " + moneda(r.areas.general.gastos) + ".")];
 }
 
 const periodoReporte = { tipo: "mes" };

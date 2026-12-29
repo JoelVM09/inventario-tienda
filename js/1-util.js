@@ -85,6 +85,7 @@ function fechaLocal(iso) {
 const formatoFecha = (iso) => new Date(iso).toLocaleString("es-DO", {
   day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit",
 });
+const formatoHora = (iso) => new Date(iso).toLocaleTimeString("es-DO", { hour: "numeric", minute: "2-digit" });
 // Los campos de fecha guardan "2026-12-21"; se agrega la hora para que no salga el dia anterior
 const formatoDia = (f) => new Date(f.length === 10 ? f + "T12:00:00" : f).toLocaleDateString("es-DO", {
   day: "numeric", month: "short", year: "numeric",

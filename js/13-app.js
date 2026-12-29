@@ -22,6 +22,13 @@ function avisosPendientes() {
     const fuera = n(enOtroTaller);
     poner(fuera, plural(fuera, "equipo", "equipos") + " en otro taller", "morado", aOrdenes("externos"));
   }
+  if (puede(VISTAS.porprobar.permiso)) {
+    const suma = (fn) => pruebas().reduce((s, d) => s + fn(d).length, 0), ir = () => { Object.assign(filtroPruebas, { ver: "abiertas", texto: "" }); location.hash = "#/porprobar"; };
+    const probar = suma(sinProbar), buenas = suma(buenasEsperando), esperan = suma(porResponder);
+    poner(probar, plural(probar, "pieza por probar", "piezas por probar"), "azul", ir);
+    if (puedePasar()) poner(buenas, plural(buenas, "pieza probada espera", "piezas probadas esperan") + " pasar al inventario", "verde", ir);
+    poner(esperan, plural(esperan, "pieza devuelta", "piezas devueltas") + " al proveedor sin respuesta", "ambar", ir);
+  }
   const negativos = db.articulos.filter((a) => a.cantidad < 0);
   if (!puede("caja") && !puede("editar")) negativos.length = 0;
   // pasa si dos equipos venden la ultima unidad sin internet
@@ -54,6 +61,16 @@ function avisosPendientes() {
 }
 const botonAviso = (a, alTocar) => h("button", { type: "button", clase: "aviso-fila " + a.color, onclick: () => { if (alTocar) alTocar(); a.ir(); } }, icono("alerta"), h("span", null, a.texto), icono("flecha"));
 
+// Lo que se vendio hoy de accesorios, uno por uno (sin lo devuelto ni lo anulado)
+const accesoriosDeHoy = () => db.ventas.filter((v) => !v.anulada && fechaLocal(v.fecha) === fechaLocal()).sort((a, b) => Date.parse(b.fecha) - Date.parse(a.fecha))
+  .flatMap((v) => v.items.filter((i) => areaItem(v, i) === "ventas").map((i) => ({ v, nombre: i.nombre, cantidad: i.cantidad - (i.devueltas || 0), precio: i.precio }))).filter((x) => x.cantidad > 0);
+function fichaVendidoHoy() {
+  const filas = accesoriosDeHoy(), caja = h("div", { clase: "lista" });
+  listaPorPartes(caja, filas, (x) => h("div", { clase: "renglon" }, h("span", null, (x.cantidad > 1 ? x.cantidad + " x " : "") + x.nombre, h("small", null, formatoHora(x.v.fecha) + (x.v.vendedor ? ", " + x.v.vendedor : "") + (x.v.fiado ? ". Fiado" : ""))), h("strong", null, moneda(r2(x.precio * x.cantidad)))),
+    "Todavia no se han vendido accesorios hoy.", 8);
+  return h("section", { clase: "ficha" }, h("h2", null, "Accesorios vendidos hoy"), filas.length > 0 && h("p", { clase: "nota" }, plural(sumar(filas, (x) => x.cantidad), "unidad", "unidades") + ", " + moneda(sumar(filas, (x) => x.precio * x.cantidad))), caja, h("a", { href: "#/ventas" }, "Ver todas las ventas"));
+}
+
 VISTAS.panel = {
   titulo: "Panel", ico: "panel",
   dibujar(cont) {
@@ -73,10 +90,11 @@ VISTAS.panel = {
           h("div", { clase: "hoy-principal" }, h("span", null, "Ingresos de hoy"), h("strong", null, moneda(hoy.ingresos)),
             h("small", null, plural(hoy.ventas.length, "venta", "ventas") + " y " + plural(hoy.ordenes.filter((o) => o.estado === "entregado").length, "reparacion entregada", "reparaciones entregadas"))),
           h("div", { clase: "datos" }, costos && dato("Ganancia de hoy", moneda(hoy.bruta), hoy.bruta < 0 ? "malo" : ""), costos && dato("Ingresos del mes", moneda(mes.ingresos)), costos && h("button", { type: "button", clase: "dato" + (mes.real < 0 ? " malo" : ""), onclick: () => verDesglose({ tipo: "mes" }) }, h("span", null, "Ganancia real del mes"), h("strong", null, moneda(mes.real)), h("span", null, "Toca para ver el detalle")),
-            costos && dato("Neta de ventas, mes", moneda(mes.areas.ventas.neta), mes.areas.ventas.neta < 0 ? "malo" : ""), costos && dato("Neta de reparaciones, mes", moneda(mes.areas.reparaciones.neta), mes.areas.reparaciones.neta < 0 ? "malo" : ""),
+            costos && dato("Neta de ventas, mes", moneda(mes.areas.ventas.neta), mes.areas.ventas.neta < 0 ? "malo" : ""), costos && dato("Neta de telefonos, mes", moneda(mes.areas.celulares.neta), mes.areas.celulares.neta < 0 ? "malo" : ""), costos && dato("Neta de reparaciones, mes", moneda(mes.areas.reparaciones.neta), mes.areas.reparaciones.neta < 0 ? "malo" : ""),
             h("a", { clase: "dato ambar", href: "#/pendientes" }, h("span", null, "Te deben"), h("strong", null, moneda(sumar(deudas(), (d) => d.saldo)))))),
         h("div", { clase: "columnas" },
           h("section", { clase: "ficha" }, h("h2", null, "Necesita tu atencion"), avisos.length ? h("div", { clase: "lista" }, avisos.map((a) => botonAviso(a))) : h("p", { clase: "vacio" }, "Todo al dia.")),
+          puede("ventas") && fichaVendidoHoy(),
           puede("reparaciones") && h("section", { clase: "ficha" }, h("h2", null, "En el taller (" + activas.length + ")"), activas.length === 0 && h("p", { clase: "vacio" }, "No hay equipos en reparacion."),
             h("div", { clase: "lista" }, activas.slice(0, 6).map(tarjetaOrden)), activas.length > 6 && h("a", { href: "#/reparaciones" }, "Ver las " + activas.length))),
         costos && graficaDias(calcularReporte({ tipo: "semana", }).serie, "Ingresos de los ultimos 7 dias"),
@@ -88,7 +106,7 @@ VISTAS.panel = {
 };
 
 // ----- Menu -----
-const ORDEN_MENU = ["panel", "caja", "inventario", "reparaciones", "garantias", "donantes", "clientes", "espera", "ventas", "cotizaciones", "pendientes", "turno", "compat", "compras", "notas", "reportes", "comisiones", "ajustes"];
+const ORDEN_MENU = ["panel", "caja", "inventario", "reparaciones", "garantias", "donantes", "porprobar", "clientes", "espera", "ventas", "cotizaciones", "pendientes", "turno", "compat", "compras", "notas", "reportes", "comisiones", "ajustes"];
 const ABAJO = ["panel", "inventario", "caja", "reparaciones"]; // los de la barra del telefono; el resto va en Mas
 const visibles = () => ORDEN_MENU.filter((id) => !VISTAS[id].permiso || puede(VISTAS[id].permiso));
 let vistaActual = { id: "", refrescar: () => {} };
