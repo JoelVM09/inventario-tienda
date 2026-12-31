@@ -103,6 +103,17 @@ function coincide(busqueda, ...campos) {
   const texto = simple(campos.join(" "));
   return palabras.every((p) => texto.includes(p));
 }
+// Buscar articulos y forros: cada palabra escrita tiene que empezar una palabra del texto. "j" trae J2 y J5, pero no "cable jack" por la "j" de en medio de otra palabra.
+// De 3 letras en adelante tambien vale en medio ("phone", los ultimos numeros de un IMEI). Da igual "iphone15", "iphone 15" o "IP 15".
+const paraBuscar = (t) => { const s = claveModelo(t); return " " + simple(t) + " " + s + " " + s.replace(/\bip ?(?=\d|x[rs]?\b|se\b)/g, "iphone ") + " "; };
+function encuentra(busqueda, ...campos) {
+  const b = simple(busqueda).trim();
+  if (!b) return true;
+  const texto = paraBuscar(campos.filter(Boolean).join(" ")), separado = b.replace(/([a-z]{2,})(?=\d)/g, "$1 ").replace(/(\d|pro)(?=(pro|max|plus|mini|ultra|prime|lite)\b|promax)/g, "$1 ");
+  return [b, claveModelo(b), claveModelo(separado)].some((t) => t && t.split(/\s+/).every((p) => texto.includes(" " + p) || (p.length > 2 && texto.includes(p))));
+}
+// Para ordenar: primero los que dicen lo escrito tal cual
+const dice = (busqueda, texto) => paraBuscar(texto).includes(" " + claveModelo(busqueda));
 const porNombre = (a, b) => a.nombre.localeCompare(b.nombre, "es", { sensitivity: "base", numeric: true });
 const separarComas = (t) => [...new Set(String(t || "").split(/[,\n;]+/).map((x) => x.trim()).filter(Boolean))];
 const nuevoId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -196,7 +207,8 @@ const lista = (name, opciones, value, props) => h("select", { name, value, ...pr
 const marca = (name, texto, marcado, props) =>
   h("label", { clase: "marca" }, h("input", { type: "checkbox", name, checked: !!marcado, ...props }), h("span", null, texto));
 // Modelos de telefono, agregados uno por uno. En el formulario salen como "modelos", separados por coma.
-function campoModelos(valor, ayuda) {
+// registrados: una funcion que abre la lista de los modelos ya registrados y devuelve los escogidos
+function campoModelos(valor, ayuda, registrados) {
   let puestos = separarComas(valor);
   const oculto = h("input", { type: "hidden", name: "modelos" });
   const texto = h("input", { type: "text", maxlength: 500, autocomplete: "off", list: "modelos-conocidos", enterkeyhint: "done", placeholder: "iPhone 11", "aria-label": "Agregar modelo" });
@@ -220,6 +232,7 @@ function campoModelos(valor, ayuda) {
   pintar();
   const conocidos = [...new Set([...db.compat.flatMap((c) => c.modelos), ...db.articulos.flatMap((a) => separarComas(a.modelos)), ...db.forros.flatMap((f) => separarComas(f.modelos))])].sort((a, b) => a.localeCompare(b, "es", { numeric: true }));
   const nodo = h("div", { clase: "campo" }, h("span", null, "Modelos compatibles"), caja, h("div", { clase: "con-boton" }, texto, boton("Agregar", "secundario", tomar)),
+    registrados && boton("Elegir un modelo ya registrado", "suave", async () => { const l = await registrados(); if (l) poner(l); oculto.dispatchEvent(new Event("input", { bubbles: true })); }, "buscar"),
     h("datalist", { id: "modelos-conocidos" }, conocidos.map((m) => h("option", { value: m }))), oculto, ayuda && h("small", null, ayuda));
   return { nodo, poner, vacio: () => oculto.value === "" };
 }
@@ -476,6 +489,22 @@ const esModelo = (modelo, clave) => {
   const m = claveModelo(modelo);
   return m === clave || (/[a-z]/.test(clave) && /\d/.test(clave) && m.endsWith(" " + clave));
 };
+// Marca y serie de un modelo, para agrupar la biblioteca de forros (en la app y en el catalogo)
+const MARCAS = [["iPhone", /^(apple )?iphone/], ["Samsung", /^samsung|^[asmjf]\d{1,2}[a-z]*( |$)/], ["Xiaomi, Redmi y Poco", /^(xiaomi|redmi|poco|mi )/], ["Motorola", /^moto/], ["Tecno", /^(tecno|spark|camon|pova|phantom)/], ["Infinix", /^infinix/], ["Huawei", /^huawei/], ["Honor", /^honor/],
+  ["LG", /^lg/], ["ZTE", /^zte/], ["Oppo", /^oppo/], ["Realme", /^realme/], ["Vivo", /^vivo/], ["Google Pixel", /^(google|pixel)/], ["OnePlus", /^one ?plus/], ["Nokia", /^nokia/], ["TCL", /^tcl/], ["Alcatel", /^alcatel/]];
+const OTRAS = "Otros forros";
+const marcaDe = (modelo) => MARCAS.find(([, r]) => r.test(claveModelo(modelo)))?.[0] || OTRAS;
+const ordenMarcas = (a, b) => (a === OTRAS) - (b === OTRAS) || MARCAS.findIndex(([n]) => n === a) - MARCAS.findIndex(([n]) => n === b);
+const SERIES = {
+  Samsung: [...["A", "J", "M", "F", "S"].map((x) => ["Serie " + x, new RegExp("^(samsung )?" + x.toLowerCase() + "\\d")]), ["Serie Note", /^samsung note/], ["Serie Z", /^samsung (z |flip|fold)/], ["Tablets", /^samsung tab/]],
+  "Xiaomi, Redmi y Poco": [["Redmi Note", /^redmi note/], ["Redmi", /^redmi/], ["Poco", /^poco/], ["Xiaomi y Mi", /^(xiaomi|mi )/]],
+  Motorola: [["Moto G", /^moto g/], ["Moto E", /^moto e\d/], ["Edge", /^moto edge/], ["Moto One", /^moto one/]],
+  Tecno: [["Spark", /spark/], ["Camon", /camon/], ["Pova", /pova/], ["Pop", /\bpop/], ["Phantom", /phantom/]],
+  Infinix: [["Hot", /hot/], ["Smart", /smart/], ["Note", /note/], ["Zero", /zero/]],
+  Huawei: [["Serie P", /^huawei p\d/], ["Serie Y", /^huawei y\d/], ["Mate", /mate/], ["Nova", /nova/]],
+};
+const OTRA_SERIE = "Otros modelos";
+const serieDe = (marca, modelo) => SERIES[marca]?.find(([, r]) => r.test(claveModelo(modelo)))?.[0] || OTRA_SERIE;
 // Lo escrito nombra un modelo ("iphone 11")? Entonces no se enseñan los que solo se parecen ("iPhone 11 Pro Max")
 const nombraModelo = (texto) => /[a-z]/.test(claveModelo(texto)) && /\d/.test(claveModelo(texto));
 // El articulo sirve para ese modelo? Usa el campo "Modelos compatibles"; si esta vacio, mira el nombre.

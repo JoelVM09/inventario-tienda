@@ -2,7 +2,7 @@
 // Estrategia "red primero": siempre intenta traer la version nueva y solo usa
 // la copia guardada cuando no hay conexion. Asi las actualizaciones llegan solas.
 
-const CACHE = "vm-movil-v11";
+const CACHE = "vm-movil-v12";
 const BASICOS = ["./", "index.html", "catalogo.html", "style.css", "manifest.json", "logo.jpeg", "icon-192.png",
   ...["1-util", "2-datos", "3-inventario", "4-caja", "5-ventas", "6-reparaciones", "7-clientes", "8-compras", "9-compat-notas", "10-reportes", "11-ajustes", "12-nube", "13-app", "14-lista-compat", "15-taller", "16-clientes-extra", "17-dinero-extra", "18-correcciones", "19-por-probar", "20-cotizar-pantalla", "21-forros", "22-facturas", "catalogo"].map((n) => "js/" + n + ".js")];
 

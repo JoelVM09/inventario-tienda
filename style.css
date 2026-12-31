@@ -345,3 +345,6 @@ button.cat-opcion { grid-template-rows: auto auto; justify-content: stretch; ali
 /* Puntos del cliente en la caja, y lo que se sugiere cuando algo no hay */
 .puntos-caja { display: grid; gap: .1rem; padding: .55rem .8rem; border-radius: 10px; background: var(--f); color: var(--t); } .puntos-caja strong { font-size: 1.1rem; } .puntos-caja small { color: inherit; }
 .sugeridos:not([hidden]) { padding: .7rem; border: 2px solid var(--verde); border-radius: var(--radio); }
+/* Buscar forros: por marca, y lo que hay en la biblioteca al buscar en la caja o en el inventario */
+.forros-hallados:not([hidden]) { padding: .7rem; border: 1px solid var(--linea); border-radius: var(--radio); background: var(--hundido); }
+.forros-hallados h3, .parecidos b { margin: 0; font-size: .95rem; } .parecidos { align-items: center; margin-bottom: .6rem; } .chips[hidden] { display: none; }

@@ -45,7 +45,7 @@ function articulosFiltrados() {
     (f.estado === "todos" || a.estado === f.estado) &&
     (f.categoria === "todas" || a.categoria === f.categoria) &&
     (!f.precioCero || sinPrecio(a)) &&
-    coincide(f.texto, textoArticulo(a))
+    encuentra(f.texto, textoArticulo(a))
   ).sort(ORDENES[f.orden]);
 }
 
@@ -205,7 +205,7 @@ VISTAS.inventario = {
     const f = filtrosInv;
     const resumen = h("div", { clase: "chips" });
     const inversion = h("div", { clase: "datos" });
-    const rejilla = h("div", { clase: "rejilla con-paginas" }), sugiere = h("div", { clase: "apilado sugeridos" });
+    const rejilla = h("div", { clase: "rejilla con-paginas" }), enForros = h("div", { clase: "apilado forros-hallados" }), sugiere = h("div", { clase: "apilado sugeridos" });
     const categorias = lista("categoria", [], null, { "aria-label": "Filtrar por categoria" });
     const estado = lista("estado", [["todos", "Todo estado"], ["disponible", "Disponible"], ["bajo", "Stock bajo"], ["agotado", "Agotado"]], f.estado, { "aria-label": "Filtrar por estado" });
     const orden = lista("orden", [["nombre", "Nombre (A-Z)"], ["ubicacion", "Ubicacion en tienda"], ["cantidad-asc", "Menos cantidad"],
@@ -247,10 +247,12 @@ VISTAS.inventario = {
       const filtros = JSON.stringify([f, invActivo]);
       if (filtros !== vistos) { vistos = filtros; paginado.pagina = 0; }
       const filtrados = articulosFiltrados();
-      pintarSugeridos(sugiere, f.texto, invActivo, !vende || filtrados.some((a) => a.cantidad > 0));
+      const buscaForro = invActivo === "telefonos" && f.estado === "todos" && !f.precioCero && (f.categoria === "todas" || esCategoriaCover(f.categoria));
+      const conForro = pintarForrosHallados(enForros, buscaForro ? forrosDisponibles() : [], f.texto, { alGrupo: (grupo) => irAForros({ grupo, antes: f.texto.trim() }), alTexto: (t) => irAForros({ texto: t.trim() }) });
+      pintarSugeridos(sugiere, f.texto, invActivo, !vende || conForro > 0 || filtrados.some((a) => a.cantidad > 0));
       listaPorPaginas(rejilla, filtrados, (a) => { paginaInv.pagina = paginado.pagina; return tarjetaArticulo(a); }, todos.length === 0
         ? vende ? "Todavia no hay articulos aqui. Usa Nuevo articulo para agregar el primero." : "Agrega aqui lo que se gasta en el taller: estaño, flux, puntas de cautin, mallas, pinzas, agujas..."
-        : "Ningun articulo coincide con la busqueda o los filtros.", paginado);
+        : conForro ? "No hay otros articulos con esa busqueda." : "Ningun articulo coincide con la busqueda o los filtros.", paginado);
       paginaInv.filtros = filtros;
     };
 
@@ -264,7 +266,7 @@ VISTAS.inventario = {
       h("div", { clase: "buscar" }, buscador), resumen,
       acciones,
       puede("costos") && h("details", { clase: "mas-datos" }, h("summary", null, "Cuanto vale este inventario"), inversion),
-      h("div", { clase: "filtros" }, estado, categorias, orden), sugiere, rejilla);
+      h("div", { clase: "filtros" }, estado, categorias, orden), enForros, sugiere, rejilla);
     pintar();
     return pintar;
   },
@@ -446,7 +448,7 @@ function elegirArticulo({ titulo, filtro = () => true, inventario, detalle, suge
       foto(a, "mini"), h("span", null, h("strong", null, nombreCompleto(a)),
         h("small", null, detalle ? detalle(a) : "Quedan " + a.cantidad + (a.ubicacion ? ", " + a.ubicacion : "")), por && h("small", null, por)));
     const pintar = () => {
-      const l = db.articulos.filter((a) => seVende(a) && (cual === "todos" || a.inventario === cual) && filtro(a) && coincide(texto.value, textoArticulo(a))).sort(porNombre);
+      const l = db.articulos.filter((a) => seVende(a) && (cual === "todos" || a.inventario === cual) && filtro(a) && encuentra(texto.value, textoArticulo(a))).sort(porNombre);
       listaPorPartes(caja, l, (a) => fila(a), "Ningun articulo coincide.", 25);
       pintarSugeridos(sugiere, texto.value, cual, !sugerir || l.some((a) => a.cantidad > 0), ([a, por]) => fila(a, por), filtro);
     };
@@ -647,10 +649,10 @@ function escogerCombo() {
   const e = comboElegido, puesto = { Cover: "", Protector: "" }, fotos = h("div", { clase: "cat-rejilla" }), tituloFotos = h("h3", null, "Cual es (opcional)");
   let foto1 = ""; // la foto de la biblioteca que se lleva
   const pintarFotos = () => {
-    const l = puesto.Cover && texto.value.trim() ? buscarForros(forrosDisponibles().filter((f) => f.articulo === puesto.Cover && f.cantidad > forroEnCarrito(f.id)), texto.value) : [];
+    const l = puesto.Cover && texto.value.trim() ? buscarForros(forrosDisponibles().filter((f) => f.articulo === puesto.Cover && f.cantidad > forroEnCarrito(f.id)), texto.value, true) : [];
     if (!l.some((f) => f.id === foto1)) foto1 = "";
     fotos.hidden = tituloFotos.hidden = l.length === 0;
-    if (l.length) listaPorPartes(fotos, l, (f) => h("button", { type: "button", clase: "cat-articulo cat-opcion", data: { forro: f.id }, "aria-pressed": String(foto1 === f.id), "aria-label": "Forro " + detalleForro(f), onclick: () => { foto1 = foto1 === f.id ? "" : f.id; for (const b of fotos.querySelectorAll("[data-forro]")) b.setAttribute("aria-pressed", String(b.dataset.forro === foto1)); } }, marcoForro(f, () => {}), h("small", null, "Codigo " + codigoForro(f))), "", 12);
+    if (l.length) listaPorPartes(fotos, l, (f) => h("button", { type: "button", clase: "cat-articulo cat-opcion", data: { forro: f.id }, "aria-pressed": String(foto1 === f.id), "aria-label": "Forro " + detalleForro(f), onclick: () => { foto1 = foto1 === f.id ? "" : f.id; for (const b of fotos.querySelectorAll("[data-forro]")) b.setAttribute("aria-pressed", String(b.dataset.forro === foto1)); } }, marcoForro(f, () => {}), h("small", null, "Codigo " + codigoForro(f) + ". " + separarComas(f.modelos).join(", "))), "", 12);
   };
   const texto = h("input", { type: "search", placeholder: "Modelo del telefono: iPhone 13, A54", "aria-label": "Modelo del telefono" });
   const cajas = { Cover: h("div", { clase: "lista" }), Protector: h("div", { clase: "lista" }) }, cuenta = h("div", { clase: "total" });
@@ -658,7 +660,7 @@ function escogerCombo() {
   const candidatos = (tipo) => {
     const generales = new Set(db.forros.map((f) => f.articulo)), clave = claveModelo(texto.value), motivos = new Map(clave ? articulosPara(clave, clave.replace(/ [45]g$/, ""), "accesorios", tipo).map(([a, por]) => [a.id, por]) : []);
     const todos = db.articulos.filter((a) => tipoArticulo(a) === tipo && !a.porImei && libres(a) > 0 && (tipo === "Cover" ? a.precio === e.forro : esPrivacidad(a) === (e.protector === "privacidad"))).sort(porNombre);
-    const suyos = todos.filter((a) => (motivos.has(a.id) || coincide(texto.value, textoArticulo(a)) || (tipo === "Cover" && generales.has(a.id))));
+    const suyos = todos.filter((a) => (motivos.has(a.id) || encuentra(texto.value, textoArticulo(a)) || (tipo === "Cover" && generales.has(a.id))));
     // Los generales ("Protector normal") no tienen modelo: salen si no hay uno con ese modelo escrito
     return suyos.length ? suyos.map((a) => [a, motivos.get(a.id) || ""]) : todos.filter((a) => !a.modelos).map((a) => [a, "No tiene modelo escrito: revisa que le sirva"]);
   };
@@ -699,7 +701,7 @@ function verEtiquetas() {
   const tipo = lista("codigo", [["barras", "Codigo de barras"], ["qr", "Codigo QR"]], cfg.etiqueta.codigo);
   const contar = () => { total.textContent = plural([...cantidades.values()].reduce((s, n) => s + n, 0), "etiqueta seleccionada", "etiquetas seleccionadas"); };
   const pintar = () => {
-    listaPorPartes(caja, db.articulos.filter((a) => a.inventario === invActivo && coincide(texto.value, textoArticulo(a))).sort(porNombre), (a) => h("div", { clase: "renglon" },
+    listaPorPartes(caja, db.articulos.filter((a) => a.inventario === invActivo && encuentra(texto.value, textoArticulo(a))).sort(porNombre), (a) => h("div", { clase: "renglon" },
       h("span", null, nombreCompleto(a), h("small", null, (a.sku ? "SKU " + a.sku : "Sin codigo") + ", quedan " + a.cantidad)),
       h("input", { type: "number", min: 0, max: 200, step: 1, value: cantidades.get(a.id) || 0, "aria-label": "Etiquetas de " + a.nombre,
         onchange: (ev) => { cantidades.set(a.id, Math.min(200, Math.max(0, Math.round(numero(ev.target.value))))); contar(); } })), "Ningun articulo coincide.", 25);
@@ -711,7 +713,7 @@ function verEtiquetas() {
     cuerpo: [h("p", { clase: "nota" }, "Escribe cuantas etiquetas quieres de cada articulo. A los que no tienen codigo se les crea uno. El tamaño se cambia en Ajustes."),
       campo("Tipo de codigo", tipo, "El QR cabe en etiquetas muy pequeñas. Para leerlo hace falta un lector que acepte QR."), texto,
       boton("Una por cada unidad en stock", "secundario", () => {
-        for (const a of db.articulos) if (a.inventario === invActivo && a.cantidad > 0 && coincide(texto.value, textoArticulo(a))) cantidades.set(a.id, Math.min(200, a.cantidad));
+        for (const a of db.articulos) if (a.inventario === invActivo && a.cantidad > 0 && encuentra(texto.value, textoArticulo(a))) cantidades.set(a.id, Math.min(200, a.cantidad));
         pintar();
       }), caja, total,
       boton("Imprimir etiquetas", "", async () => {
@@ -751,7 +753,7 @@ function conteoFisico() {
   const categoria = lista("categoria", [["", "Todas las categorias"], ...cats.map((x) => [x.c, x.c + " (" + (x.faltan ? "faltan " + x.faltan + " de " + x.n : "al dia") + ")"])], filtrosInv.categoria === "todas" ? "" : filtrosInv.categoria, { "aria-label": "Que vas a contar hoy" });
   const faltantes = marca("faltantes", "Solo lo que no se ha contado en " + DIAS_CONTEO + " dias", true);
   const pintar = () => listaPorPartes(caja, db.articulos.filter((a) => a.inventario === invActivo && !a.porImei && (!categoria.value || a.categoria === categoria.value) &&
-    (!faltantes.querySelector("input").checked || !alDia(a) || contados.has(a.id)) && coincide(texto.value, textoArticulo(a))).sort(ORDENES.ubicacion),
+    (!faltantes.querySelector("input").checked || !alDia(a) || contados.has(a.id)) && encuentra(texto.value, textoArticulo(a))).sort(ORDENES.ubicacion),
     (a) => {
       const dif = h("small");
       const mostrar = () => {

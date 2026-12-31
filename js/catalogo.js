@@ -93,10 +93,6 @@ function verPedido() {
 }
 
 // ----- Biblioteca de forros: marca, modelo y diseños -----
-const MARCAS = [["iPhone", /^(apple )?iphone/], ["Samsung", /^samsung|^[asmjf]\d{1,2}[a-z]*( |$)/], ["Xiaomi, Redmi y Poco", /^(xiaomi|redmi|poco|mi )/], ["Motorola", /^moto/], ["Tecno", /^(tecno|spark|camon|pova|phantom)/], ["Infinix", /^infinix/], ["Huawei", /^huawei/], ["Honor", /^honor/],
-  ["LG", /^lg/], ["ZTE", /^zte/], ["Oppo", /^oppo/], ["Realme", /^realme/], ["Vivo", /^vivo/], ["Google Pixel", /^(google|pixel)/], ["OnePlus", /^one ?plus/], ["Nokia", /^nokia/], ["TCL", /^tcl/], ["Alcatel", /^alcatel/]];
-const OTRAS = "Otros forros";
-const marcaDe = (modelo) => MARCAS.find(([, r]) => r.test(claveModelo(modelo)))?.[0] || OTRAS;
 // marca -> modelo -> forros. El modelo sale de "Modelos compatibles"; si esta vacio, se busca en el nombre del articulo
 function biblioteca(conocidos) {
   const marcas = new Map();
@@ -110,7 +106,7 @@ function biblioteca(conocidos) {
       if (!g.get(clave).forros.includes(a)) g.get(clave).forros.push(a);
     }
   }
-  return new Map([...marcas].sort(([a], [b]) => (a === OTRAS) - (b === OTRAS) || MARCAS.findIndex(([n]) => n === a) - MARCAS.findIndex(([n]) => n === b)));
+  return new Map([...marcas].sort(([a], [b]) => ordenMarcas(a, b)));
 }
 function marcoFoto(a) {
   if (a.url) return h("div", { clase: "cat-foto", onclick: () => verFoto(a.url, nombreCat(a)) }, h("img", { src: a.url, alt: "", loading: "lazy", decoding: "async", onerror: (ev) => ev.target.replaceWith(icono("inventario")) }));

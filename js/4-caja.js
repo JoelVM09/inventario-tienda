@@ -139,18 +139,22 @@ VISTAS.caja = {
   titulo: "Caja", ico: "caja", permiso: "caja",
   dibujar(cont) {
     const buscador = h("input", { type: "search", placeholder: "Buscar o escanear codigo", "aria-label": "Buscar articulo para vender" });
-    const resultados = h("div", { clase: "productos" }), partes = h("div"), tipos = h("div", { clase: "chips deslizar", role: "group", "aria-label": "Tipo de producto" }), arriba = h("div", { clase: "productos" }), sugiere = h("div", { clase: "apilado sugeridos" });
+    const resultados = h("div", { clase: "productos" }), enForros = h("div", { clase: "apilado forros-hallados" }), partes = h("div"), tipos = h("div", { clase: "chips deslizar", role: "group", "aria-label": "Tipo de producto" }), arriba = h("div", { clase: "productos" }), sugiere = h("div", { clase: "apilado sugeridos" });
     const columna = h("section", { clase: "caja-carrito", "aria-label": "Carrito" });
-    const zona = h("div", { clase: "caja-dos" }, h("section", { clase: "caja-productos", "aria-label": "Productos" }, h("div", { clase: "buscar" }, buscador), partes, tipos, arriba, sugiere, resultados), columna);
+    const zona = h("div", { clase: "caja-dos" }, h("section", { clase: "caja-productos", "aria-label": "Productos" }, h("div", { clase: "buscar" }, buscador), partes, tipos, arriba, enForros, sugiere, resultados), columna);
     const tabs = h("div");
     const estadoCaja = h("div");
 
     const pintarProductos = () => {
       const busca = buscador.value.trim();
-      const de = (inv) => db.articulos.filter((a) => a.inventario === inv && coincide(busca, textoArticulo(a))).sort((a, b) => (a.cantidad <= 0) - (b.cantidad <= 0) || porNombre(a, b));
-      const hay = { telefonos: de("telefonos"), piezas: de("piezas"), combos: db.combos.filter((c) => !c.general && coincide(busca, c.nombre, "combo")).sort(porNombre) };
+      const de = (inv) => db.articulos.filter((a) => a.inventario === inv && encuentra(busca, textoArticulo(a))).map((a) => [a, busca && dice(busca, a.nombre + " " + a.variante)]).sort(([a, x], [b, y]) => (a.cantidad <= 0) - (b.cantidad <= 0) || y - x || porNombre(a, b)).map(([a]) => a);
+      const hay = { telefonos: de("telefonos"), piezas: de("piezas"), combos: db.combos.filter((c) => !c.general && encuentra(busca, c.nombre, "combo")).sort(porNombre) };
+      // Los forros con su modelo estan en la biblioteca, no en el inventario: se buscan a la vez
+      const quedan = (f) => f.cantidad - forroEnCarrito(f.id), abrirForros = (grupo, texto) => { grupoCaja = grupo; modeloCaja = texto; antesCaja = grupo ? busca : ""; escogerForro(); };
+      const conForro = pintarForrosHallados(enForros, busca ? forrosDisponibles().filter((f) => quedan(f) > 0) : [], busca, { alGrupo: (c) => abrirForros(c, ""), alTexto: (t) => abrirForros("", t), cuantos: quedan });
+      const n = (p) => hay[p].length + (p === "telefonos" ? conForro : 0);
       const verParte = (p) => { parteVenta = p; pintarProductos(); };
-      partes.replaceChildren(pestanas(Object.entries(PARTES_VENTA).map(([id, n]) => [id, busca ? n + " (" + hay[id].length + ")" : n]), parteVenta, verParte));
+      partes.replaceChildren(pestanas(Object.entries(PARTES_VENTA).map(([id, nombre]) => [id, busca ? nombre + " (" + n(id) + ")" : nombre]), parteVenta, verParte));
       // Un boton por categoria del inventario, solo de las que tienen algo
       const usadas = new Set(db.articulos.filter((a) => a.inventario === parteVenta).map((a) => a.categoria));
       const categorias = [...(cfg.categorias[parteVenta] || []).filter((c) => usadas.delete(c)), ...usadas];
@@ -161,15 +165,17 @@ VISTAS.caja = {
       tipos.replaceChildren(...["", ...categorias].map((c) => h("button", { type: "button", clase: "chip" + (c === tipo ? " azul" : ""), "aria-pressed": String(c === tipo), onclick: () => verTipo(c) }, c || "Todo")));
       tipos.scrollLeft = lugar;
       const deTipo = tipo ? hay[parteVenta].filter((a) => a.categoria === tipo) : hay[parteVenta];
-      const enOtra = busca && hay[parteVenta].length === 0 && Object.keys(hay).find((p) => hay[p].length);
-      const conForros = parteVenta !== "piezas" && !busca && (!tipo || /cover|funda|forro|case/.test(simple(tipo)));
+      const enOtra = busca && n(parteVenta) === 0 && Object.keys(hay).find((p) => n(p));
+      if (parteVenta !== "telefonos" || (tipo && !esCategoriaCover(tipo))) enForros.hidden = true;
+      const conForros = parteVenta !== "piezas" && !busca && (!tipo || esCategoriaCover(tipo));
       rellenar(arriba, conForros && forrosDisponibles().length > 0 && h("button", { type: "button", clase: "producto combo", onclick: escogerForro },
         h("div", { clase: "mini sin-foto" }, icono("camara")), h("span", null, h("strong", null, "Escoger forro por foto"), h("small", null, "Biblioteca: " + textoCantidad(forrosDisponibles())))),
         parteVenta !== "piezas" && !busca && (!tipo || /cover|funda|forro|case|protector/.test(simple(tipo))) && db.articulos.some((a) => tipoArticulo(a) === "Cover") && h("button", { type: "button", clase: "producto combo", onclick: escogerCombo },
         h("div", { clase: "mini sin-foto" }, icono("mas")), h("span", null, h("strong", null, "Combo forro + protector"), h("small", null, "Forro de $100 a $350, con protector normal o de privacidad"))),
-        enOtra && boton("Aqui no hay. Ver " + hay[enOtra].length + " en " + PARTES_VENTA[enOtra], "suave", () => verParte(enOtra)),
+        enOtra && boton("Aqui no hay. Ver " + n(enOtra) + " en " + PARTES_VENTA[enOtra], "suave", () => verParte(enOtra)),
         busca && tipo && deTipo.length === 0 && hay[parteVenta].length > 0 && boton("En " + tipo + " no hay. Ver " + hay[parteVenta].length + " en Todo", "suave", () => verTipo("")));
-      pintarSugeridos(sugiere, busca, parteVenta, parteVenta === "combos" || deTipo.some((a) => a.cantidad > 0));
+      pintarSugeridos(sugiere, busca, parteVenta, parteVenta === "combos" || !enForros.hidden || deTipo.some((a) => a.cantidad > 0));
+      resultados.hidden = deTipo.length === 0 && !enForros.hidden;
       listaPorPartes(resultados, deTipo, (x) => {
         if (x.items) return h("button", { type: "button", clase: "producto combo", disabled: combosPosibles(x) < 1, onclick: () => agregarCombo(x) },
           h("div", { clase: "mini sin-foto" }, icono("mas")), h("span", null, h("strong", null, x.nombre), h("small", null, "Combo, ahorra " + moneda(r2(precioSuelto(x) - x.precio)))), h("b", null, moneda(x.precio)));
