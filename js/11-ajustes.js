@@ -95,14 +95,14 @@ const REVISAR = {
     esImagen(o.firma) && esImagen(o.firmaEntrega) && Array.isArray(o.pagos) && esLista(o.pagos, (p) => obligatorio(p.monto, esNumero) && esFecha(p.fecha)) && Array.isArray(o.piezas) && esLista(o.piezas, (p) => obligatorio(p.costo, esPositivo) && obligatorio(p.cantidad, esPositivo)) && Array.isArray(o.historial) && esLista(o.historial) && esLista(o.accesorios) && esLista(o.fotos) &&
     esLista(o.trabajos, esTrabajo) && esLista(o.externos, (x) => x.estado in ESTADOS_EXTERNO && obligatorio(x.costo, esPositivo) && obligatorio(x.salida, esFecha)) && (o.diagnostico === undefined || (Array.isArray(o.diagnostico?.pasos) && Array.isArray(o.diagnostico.piezas))) && esPositivo(o.deposito),
   clientes: (c) => obligatorio(c.nombre, esTexto) && [c.telefono, c.etiquetas, c.notas, c.correo, c.direccion].every(esTexto) && esLista(c.interacciones) && esLista(c.puntosAjustes, (x) => obligatorio(x.puntos, esNumero)),
-  dinero: (d) => obligatorio(d.monto, esNumero) && obligatorio(d.fecha, esFecha) && obligatorio(d.tipo, esTexto),
+  dinero: (d) => obligatorio(d.monto, esNumero) && obligatorio(d.fecha, esFecha) && obligatorio(d.tipo, esTexto) && esNumero(d.ganado) && esNumero(d.pagado) && esTexto(d.persona),
   turnos: (t) => obligatorio(t.apertura, esFecha) && obligatorio(t.fondo, esNumero),
   movimientos: (m) => obligatorio(m.nombre, esTexto) && obligatorio(m.cambio, esNumero) && obligatorio(m.fecha, esFecha),
   proveedores: (p) => obligatorio(p.nombre, esTexto) && esTexto(p.telefono),
   compras: (c) => Number.isInteger(c.numero) && c.estado in ESTADOS_COMPRA && Array.isArray(c.items) && esLista(c.items, (i) => obligatorio(i.costo, esPositivo) && obligatorio(i.cantidad, esPositivo)),
   combos: (c) => obligatorio(c.nombre, esTexto) && obligatorio(c.precio, esPositivo) && Array.isArray(c.items) && (c.general ? obligatorio(c.general.forro, esPositivo) && c.general.protector in PROTECTORES_COMBO : c.items.length > 0) && esLista(c.items, (i) => obligatorio(i.cantidad, esPositivo) && i.cantidad > 0),
   compat: (c) => obligatorio(c.tipo, esTexto) && Array.isArray(c.modelos) && c.modelos.length > 0 && c.modelos.every((m) => typeof m === "string") && esLista(c.articulos, esTexto),
-  espera: (e) => obligatorio(e.cliente, esTexto) && obligatorio(e.que, esTexto) && e.estado in ESTADOS_ESPERA && [e.telefono, e.modelo, e.tipo, e.articuloId].every(esTexto) && obligatorio(e.fecha, esFecha) && esLista(e.fotos, esImagen),
+  espera: (e) => obligatorio(e.cliente, esTexto) && obligatorio(e.que, esTexto) && e.estado in ESTADOS_ESPERA && [e.telefono, e.modelo, e.tipo, e.articuloId].every(esTexto) && obligatorio(e.fecha, esFecha) && esFecha(e.conseguido) && esLista(e.fotos, esImagen),
   suspendidas: (s) => Array.isArray(s.carrito?.lineas) && esLista(s.carrito.lineas, (l) => typeof l.id === "string" && obligatorio(l.cantidad, esPositivo)) && obligatorio(s.fecha, esFecha) && obligatorio(s.total, esNumero) && esTexto(s.nota),
   cotizaciones: (c) => Number.isInteger(c.numero) && obligatorio(c.fecha, esFecha) && obligatorio(c.vence, esFecha) && obligatorio(c.cliente, esTexto) && ["pendiente", "aceptada", "rechazada"].includes(c.estado) &&
     (c.tipo === "pantalla" ? obligatorio(c.modelo, esTexto) && esPositivo(c.dias) && Array.isArray(c.opciones) && esLista(c.opciones, (o) => esTexto(o.calidad) && obligatorio(o.sin, esPositivo) && obligatorio(o.con, esPositivo)) : c.tipo === "reparacion" ? Array.isArray(c.trabajos) && c.trabajos.length > 0 && esLista(c.trabajos, esTrabajo) : Array.isArray(c.lineas) && esLista(c.lineas, (l) => typeof l.id === "string" && obligatorio(l.nombre, esTexto) && obligatorio(l.cantidad, esPositivo) && obligatorio(l.precio, esPositivo))),
@@ -462,8 +462,9 @@ VISTAS.ajustes = {
 
         bloque("Comisiones", "Porcentaje de la ganancia. Se aplica a lo nuevo: las ventas ya hechas conservan el suyo. En reparaciones se fija al asignar el tecnico. Una pieza vendida sin instalar no da comision.", [
           dos(campo("Vendedor, por accesorios (%)", entradaEntero("telefonos", cfg.comision.telefonos, { max: 100, step: "0.01" })), campo("Vendedor, por telefonos (%)", entradaEntero("celulares", cfg.comision.celulares, { max: 100, step: "0.01" }))),
-          campo("Tecnico, por instalar o reparar (%)", entradaEntero("instalacion", cfg.comision.instalacion, { max: 100, step: "0.01" }))],
-        (d) => { const p = (x) => Math.min(100, Math.max(0, numero(x))); return { comision: { telefonos: p(d.telefonos), celulares: p(d.celulares), instalacion: p(d.instalacion) } }; }),
+          dos(campo("Tecnico, por instalar o reparar (%)", entradaEntero("instalacion", cfg.comision.instalacion, { max: 100, step: "0.01" })),
+            campo("Pagar redondo", lista("multiplo", [...new Set([5, 10, 25, 50, 100, cfg.comision.multiplo])].filter((n) => n > 0).sort((a, b) => a - b).map((n) => [String(n), "De " + n + " en " + n + " pesos"]).concat([["0", "No, pagar exacto"]]), String(cfg.comision.multiplo)), "Lo que sobra queda guardado para el proximo pago."))],
+        (d) => { const p = (x) => Math.min(100, Math.max(0, numero(x))); return { comision: { telefonos: p(d.telefonos), celulares: p(d.celulares), instalacion: p(d.instalacion), multiplo: entero(d.multiplo) } }; }),
 
         bloque("Garantias y taller", "La garantia por defecto se usa cuando el articulo no tiene la suya. Los protectores no llevan. En cada venta y en cada reparacion se puede cambiar, tambien despues.", [
           dos(campo("Accesorios (dias)", entradaEntero("diasAccesorio", cfg.garantias.diasAccesorio), "Los domingos no cuentan."), campo("Reparaciones (dias)", entradaEntero("reparacion", cfg.garantias.reparacion))),
@@ -478,11 +479,12 @@ VISTAS.ajustes = {
 
         bloque("Puntos y clientes que recomiendan", "Es opcional. El cliente necesita su ficha en Clientes, y en la caja se escribe su nombre.", [
           marca("activo", "Dar puntos por cada compra o reparacion", cfg.puntos.activo), dos(campo("Un punto por cada (pesos)", entradaEntero("porCada", cfg.puntos.porCada, { min: 1 })), campo("Cada punto vale (pesos)", entradaDinero("valor", cfg.puntos.valor, { min: 0.01 }))),
+          campo("Se pueden usar desde (puntos)", entradaEntero("minimo", cfg.puntos.minimo), "Antes de juntar esa cantidad, la caja los enseña pero no deja usarlos."),
           h("p", { clase: "nota" }, "Ejemplo: con 100 y 1, quien compra $1,000 gana 10 puntos, que luego valen $10 de rebaja."),
           marca("referidos", "Premiar a quien recomienda la tienda", cfg.referidos.activo), campo("Puntos por cada cliente recomendado que compre", entradaEntero("premio", cfg.referidos.puntos))],
         async (d) => {
           if (d.referidos && !d.activo) { await avisar("El premio por recomendar se da en puntos: activa tambien los puntos."); return null; }
-          return { puntos: { activo: d.activo, porCada: entero(d.porCada, 1), valor: Math.max(0.01, r2(numero(d.valor))) }, referidos: { activo: d.referidos, puntos: entero(d.premio) } };
+          return { puntos: { activo: d.activo, porCada: entero(d.porCada, 1), valor: Math.max(0.01, r2(numero(d.valor))), minimo: entero(d.minimo) }, referidos: { activo: d.referidos, puntos: entero(d.premio) } };
         }),
 
         bloqueCatalogo(bloque),

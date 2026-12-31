@@ -51,6 +51,7 @@ Base IndexedDB: `vm_movil_bd` sin nube, y `vm_nube_<cuenta>` para cada cuenta qu
 - **La caja cuenta solo el efectivo de accesorios y lo general** (`parteCaja`); el de telefonos y el de reparaciones van aparte (`fueraDeCaja`) y no entran en apertura ni cierre. En una factura mixta cada parte va a su lado. Un turno se cierra como se abrio: sin `soloVentas` cuenta todo junto, y sin `sinCelulares` todavia cuenta los telefonos.
 - La caja se abre con un toque usando lo contado en el ultimo cierre (si ese cierre ya era solo de accesorios), y se cierra con un toque si cuadra.
 - **Corregir movimientos** (`editarMovimiento`): monto solo en gasto, entrada y retiro; los demas salen de su documento. La forma de pago cambia tambien en la venta u orden. De una caja cerrada solo se cambia el detalle. Cada cambio queda en `ediciones`.
+- **Comisiones redondas:** se paga hacia abajo en multiplos de `cfg.comision.multiplo` (10; 0 = exacto). Lo que sobra queda para el proximo pago y no se guarda como saldo: cada pago lleva `persona`, `ganado` y `pagado`, y `guardadoComision` suma la diferencia. Lo pagado aparte se anota con metodo `interno` y monto 0.
 - Pagar una comision pregunta de donde sale el dinero; lo de accesorios se descuenta de la caja abierta.
 - El vendedor de una venta hecha solo lo cambia el dueño, y su comision vuelve a quedar por pagar.
 - Entregar una reparacion con saldo pendiente: solo el dueño (`esDueno()`). Lo exige la app, no el servidor.
@@ -66,6 +67,7 @@ Base IndexedDB: `vm_movil_bd` sin nube, y `vm_nube_<cuenta>` para cada cuenta qu
 - **Piezas por probar** (`js/19-por-probar.js`): estan en `donantes` con `prueba: true`, para que un tecnico las pueda probar sin permiso de inventario. Usar `pruebas()`, y excluirlas donde se listen donantes. No son inventario hasta aprobarlas. Comprarlas es un pago `compra`, no gasto; la que sale mala cuenta como gasto calculado (`perdidasPrueba`), que no se guarda en `dinero`. Devuelta al proveedor no cuenta hasta saber que respondio.
 - **Cotizar pantallas** (`js/20-cotizar-pantalla.js`): cotizacion de tipo `pantalla` con `opciones`; no tiene total. Los mensajes estan en `cfg.pantallas` y son lo unico de la app **con acentos y dibujos**, porque van al cliente. Al confirmar, la orden lleva 3 dias de garantia, o 0 si es sin garantia.
 - **Biblioteca de forros** (`js/21-forros.js`, tabla `forros`): una foto es un forro, aparte del inventario. **Nunca crear un articulo por diseño**: cada foto apunta en `articulo` a un forro general ("Forro de 200"), de donde salen el precio y la existencia. Al vender, el item lleva `forro` y `detalle`: baja el general y `bajarForros` quita la foto; anular, devolver o cambiar la devuelve con `volverForros`. Las vendidas se borran solas a los 30 dias. Las fotos van al bucket **publico** `forros` (`<id>.jpg`), no a la base ni al respaldo.
+- **Contar forros:** una foto puede ser de varios iguales. Usar `unidadesForros(lista)`, nunca `lista.length` (eso son diseños). `forrosPorModelo` junta en un renglon solo los que se registraron con los mismos modelos; no unir los demas: en la tienda hay forros de 16 Pro Max y de 17 Pro Max que son distintos, y unos pocos anotados para los dos. `conteoForros()` compara por precio contra los articulos Cover del inventario.
 - **Editar factura** (`js/22-facturas.js`, solo el dueño): conserva numero y fecha. La diferencia se anota HOY en `dinero` con tipo `correccion`, una por area, y en `v.ajustes`; un cierre hecho no cambia. En una fiada solo cambia la deuda, y si habia pagado de mas va un abono negativo. No se edita si ya tiene devoluciones o cambios.
 - **Factura en foto o PDF** (`botonesEnviar`): se dibuja en un lienzo con los datos que `hojaRecibo` deja en `hoja.recibo`. Si cambia el recibo impreso, revisar `dibujarRecibo`.
 - Los movimientos con metodo `interno` (`traspaso`, `fondo`) no son dinero que entra o sale: no cuentan en la caja ni en reportes.
@@ -73,7 +75,7 @@ Base IndexedDB: `vm_movil_bd` sin nube, y `vm_nube_<cuenta>` para cada cuenta qu
 - Forma de pago: usar `metodos()` y `nombreMetodo()`. Un banco se guarda como `transf:Popular`.
 - **Varias fallas:** `o.trabajos`; `o.precio` es la suma. Leer con `trabajosOrden(o)`, que sirve para ordenes viejas. Varios equipos juntos: `o.grupo` y `o.sub` (R-00005-2).
 - Un accesorio vendido al entregar es una venta normal con `ordenId`. Un cambio por otro producto es una devolucion mas una venta con `cambioDe` y `credito`. Las dos se arman con `armarVenta()`.
-- **Puntos:** no se guarda el saldo, se calcula (`detallePuntos`). Cada venta guarda `puntosCada` y `puntosUsados` del momento.
+- **Puntos:** no se guarda el saldo, se calcula (`todosLosPuntos()` para una lista, `detallePuntos(id)` para uno). No se usan hasta juntar `cfg.puntos.minimo` (100). El recibo, el WhatsApp, la foto y el PDF los dicen con `puntosRecibo`. Cada venta guarda `puntosCada` y `puntosUsados` del momento.
 - **Gastos fijos:** el gasto lleva id `fijo-<id>-<fecha>` para que dos equipos no lo dupliquen. Los de efectivo nunca se registran solos.
 - Los diagnosticos que trae la app (`PLANTILLAS_BASE`) tienen id fijo: editar uno guarda otro con el mismo id.
 - Al eliminar a una persona, sus ventas y reparaciones conservan el nombre. En la nube se borra tambien su cuenta.
@@ -103,7 +105,9 @@ Base IndexedDB: `vm_movil_bd` sin nube, y `vm_nube_<cuenta>` para cada cuenta qu
 
 - Dos secciones (`SECCIONES_COMPAT`): accesorios y piezas. `Pieza` es el tipo unico que habia antes: se sigue mostrando en piezas.
 - Un grupo de piezas puede llevar `articulos: [ids]`, las piezas del inventario que sirven para esos modelos.
-- Pantallas y baterias se sugieren solas por el modelo; un flex u otra pieza, solo si esta enlazada (puede ser cualquier cosa).
+- Pantallas, baterias y los flex con tipo claro (audio, encendido, pin, Main, pantalla) se sugieren solos por el modelo; `Flex` y `Otra pieza`, solo si estan enlazados (pueden ser cualquier cosa).
+- Los tipos de pieza que agrega la tienda no se guardan aparte: son los que usan sus grupos (`tiposPropios`). Usar `tiposPieza()` y `esTipo()`, no comparar el tipo directo.
+- **Sugerir cuando no hay** (`sugeridos`): en la caja, el inventario y al escoger piezas. Solo grupos verificados.
 - Las piezas con dos o mas modelos escritos salen solas como grupo (`gruposDePiezas`): se calcula al mostrar, no se guarda.
 - En accesorios, "A15 5G" tambien encuentra "A15". En piezas no: por dentro son distintos.
 

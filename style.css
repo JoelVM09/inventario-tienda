@@ -338,3 +338,10 @@ button.cat-opcion { grid-template-rows: auto auto; justify-content: stretch; ali
 .forro-editar { width: 180px; margin: 0 auto; }
 .factura-fila { flex-wrap: wrap; } .factura-fila > span { flex-basis: 100%; } .factura-fila > label { display: grid; gap: .2rem; flex: none; font-size: .8rem; color: var(--suave); } .factura-fila > button { align-self: end; }
 .factura-fila > select { width: auto; flex: 1; }
+/* Biblioteca de forros: contar por precio, y cuantos hay de cada foto */
+.conteo-forros { display: grid; gap: .25rem; margin: .5rem 0; } .conteo-forros > * { display: grid; grid-template-columns: 1.1fr 1fr 1fr 1.4fr; justify-content: stretch; justify-items: start; align-items: center; gap: .4rem; width: 100%; min-height: 42px; padding: .3rem .6rem; text-align: left; }
+.conteo-forros button { border: 1px solid var(--linea); border-radius: 10px; background: var(--papel); color: var(--tinta); font-weight: 400; } .conteo-forros button:disabled { opacity: 1; cursor: default; } .conteo-titulo { min-height: 0; font-size: .82rem; color: var(--suave); } .conteo-total { border-top: 2px solid var(--linea); font-weight: 700; } .conteo-forros .pastilla { justify-self: end; white-space: nowrap; }
+.foto-cuantos { display: grid; gap: .3rem; } .foto-cuantos label { font-size: .82rem; } .foto-cuantos .quitar-foto { width: 100%; }
+/* Puntos del cliente en la caja, y lo que se sugiere cuando algo no hay */
+.puntos-caja { display: grid; gap: .1rem; padding: .55rem .8rem; border-radius: 10px; background: var(--f); color: var(--t); } .puntos-caja strong { font-size: 1.1rem; } .puntos-caja small { color: inherit; }
+.sugeridos:not([hidden]) { padding: .7rem; border: 2px solid var(--verde); border-radius: var(--radio); }

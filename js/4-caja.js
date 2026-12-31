@@ -30,7 +30,7 @@ function puntosCarrito() {
   const c = cfg.puntos.activo && buscarCliente(carrito.cliente);
   if (!c) return null;
   const tiene = puntosDe(c.id);
-  const usa = Math.max(0, Math.min(tiene, Math.floor(totalCarrito() / cfg.puntos.valor)));
+  const usa = alcanzanPuntos(tiene) ? Math.max(0, Math.min(tiene, Math.floor(totalCarrito() / cfg.puntos.valor))) : 0;
   return { tiene, usa, monto: r2(usa * cfg.puntos.valor) };
 }
 function preciosCobrados() {
@@ -139,9 +139,9 @@ VISTAS.caja = {
   titulo: "Caja", ico: "caja", permiso: "caja",
   dibujar(cont) {
     const buscador = h("input", { type: "search", placeholder: "Buscar o escanear codigo", "aria-label": "Buscar articulo para vender" });
-    const resultados = h("div", { clase: "productos" }), partes = h("div"), tipos = h("div", { clase: "chips deslizar", role: "group", "aria-label": "Tipo de producto" }), arriba = h("div", { clase: "productos" });
+    const resultados = h("div", { clase: "productos" }), partes = h("div"), tipos = h("div", { clase: "chips deslizar", role: "group", "aria-label": "Tipo de producto" }), arriba = h("div", { clase: "productos" }), sugiere = h("div", { clase: "apilado sugeridos" });
     const columna = h("section", { clase: "caja-carrito", "aria-label": "Carrito" });
-    const zona = h("div", { clase: "caja-dos" }, h("section", { clase: "caja-productos", "aria-label": "Productos" }, h("div", { clase: "buscar" }, buscador), partes, tipos, arriba, resultados), columna);
+    const zona = h("div", { clase: "caja-dos" }, h("section", { clase: "caja-productos", "aria-label": "Productos" }, h("div", { clase: "buscar" }, buscador), partes, tipos, arriba, sugiere, resultados), columna);
     const tabs = h("div");
     const estadoCaja = h("div");
 
@@ -164,11 +164,12 @@ VISTAS.caja = {
       const enOtra = busca && hay[parteVenta].length === 0 && Object.keys(hay).find((p) => hay[p].length);
       const conForros = parteVenta !== "piezas" && !busca && (!tipo || /cover|funda|forro|case/.test(simple(tipo)));
       rellenar(arriba, conForros && forrosDisponibles().length > 0 && h("button", { type: "button", clase: "producto combo", onclick: escogerForro },
-        h("div", { clase: "mini sin-foto" }, icono("camara")), h("span", null, h("strong", null, "Escoger forro por foto"), h("small", null, "Biblioteca: " + plural(forrosDisponibles().length, "diseño", "diseños")))),
+        h("div", { clase: "mini sin-foto" }, icono("camara")), h("span", null, h("strong", null, "Escoger forro por foto"), h("small", null, "Biblioteca: " + textoCantidad(forrosDisponibles())))),
         parteVenta !== "piezas" && !busca && (!tipo || /cover|funda|forro|case|protector/.test(simple(tipo))) && db.articulos.some((a) => tipoArticulo(a) === "Cover") && h("button", { type: "button", clase: "producto combo", onclick: escogerCombo },
         h("div", { clase: "mini sin-foto" }, icono("mas")), h("span", null, h("strong", null, "Combo forro + protector"), h("small", null, "Forro de $100 a $350, con protector normal o de privacidad"))),
         enOtra && boton("Aqui no hay. Ver " + hay[enOtra].length + " en " + PARTES_VENTA[enOtra], "suave", () => verParte(enOtra)),
         busca && tipo && deTipo.length === 0 && hay[parteVenta].length > 0 && boton("En " + tipo + " no hay. Ver " + hay[parteVenta].length + " en Todo", "suave", () => verTipo("")));
+      pintarSugeridos(sugiere, busca, parteVenta, parteVenta === "combos" || deTipo.some((a) => a.cantidad > 0));
       listaPorPartes(resultados, deTipo, (x) => {
         if (x.items) return h("button", { type: "button", clase: "producto combo", disabled: combosPosibles(x) < 1, onclick: () => agregarCombo(x) },
           h("div", { clase: "mini sin-foto" }, icono("mas")), h("span", null, h("strong", null, x.nombre), h("small", null, "Combo, ahorra " + moneda(r2(precioSuelto(x) - x.precio)))), h("b", null, moneda(x.precio)));
@@ -219,6 +220,8 @@ VISTAS.caja = {
             if (c) { carrito.cliente = c.nombre; cambioCarrito(); pintarCarrito(); }
           }, "clientes"),
           carrito.cliente && buscarCliente(carrito.cliente) && h("p", { clase: "nota" }, "Cliente registrado" + (buscarCliente(carrito.cliente).telefono ? ", " + buscarCliente(carrito.cliente).telefono : "") + "."),
+          puntos && h("div", { clase: "puntos-caja " + (alcanzanPuntos(puntos.tiene) ? "verde" : "azul") }, h("strong", null, "Tiene " + plural(puntos.tiene, "punto", "puntos")),
+            h("small", null, textoFaltan(puntos.tiene) + (Math.floor(total / cfg.puntos.porCada) > 0 ? " Con esta compra gana " + Math.floor(total / cfg.puntos.porCada) + "." : ""))),
           h("div", { clase: "con-boton" }, vendedor, puede("ajustes") && boton("+", "secundario", async () => {
             const nombre = await pedir("Nuevo vendedor", "Nombre", "", { maxlength: 40 });
             if (!nombre) return;
@@ -227,7 +230,6 @@ VISTAS.caja = {
             carrito.vendedor = ya ? ya.nombre : nombre;
             cambioCarrito(); pintarCarrito();
           })),
-          puntos && h("p", { clase: "nota" }, "Tiene " + plural(puntos.tiene, "punto", "puntos") + "."),
           puntos?.usa > 0 && marca("puntos", "Usar " + plural(puntos.usa, "punto", "puntos") + " (rebaja de " + moneda(puntos.monto) + ")", carrito.puntos, { onchange: (ev) => { guardarCampo("puntos")(ev); pintarCarrito(); } }),
           dos(metodo, recibido), !carrito.fiado && cambio.billetes, carrito.fiado ? debe : cambio.devuelta,
           marca("fiado", "Fiado (paga despues)", carrito.fiado, { onchange: (ev) => { guardarCampo("fiado")(ev); pintarCarrito(); } }),

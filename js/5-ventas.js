@@ -91,13 +91,13 @@ function verReciboVenta(v) {
     cuentas: [rebajas > 0 && "Subtotal: " + moneda(subtotal), rebajas > 0 && "Rebaja: -" + moneda(rebajas), devuelto(v) > 0 && "Devuelto: -" + moneda(devuelto(v)),
       v.fiado && "Pagado: " + moneda(r2(netoVenta(v) - saldoVenta(v))) + ". Debe: " + moneda(saldoVenta(v)),
       v.credito > 0 && "Credito por lo devuelto: " + moneda(v.credito) + (v.total > v.credito ? ". Diferencia pagada: " + moneda(r2(v.total - v.credito)) : v.total < v.credito ? ". Se le devolvio: " + moneda(r2(v.credito - v.total)) : ""),
-      v.recibido > 0 && "Recibido: " + moneda(v.recibido) + ". Devuelta: " + moneda(v.devuelta), v.puntosUsados > 0 && "Puntos usados: " + v.puntosUsados, puntosGanados(v) > 0 && "Puntos ganados: " + puntosGanados(v) + ". Tiene " + puntosDe(v.clienteId)],
+      v.recibido > 0 && "Recibido: " + moneda(v.recibido) + ". Devuelta: " + moneda(v.devuelta), v.puntosUsados > 0 && "Puntos usados: " + v.puntosUsados, ...puntosRecibo(v)],
     total: "Total: " + moneda(netoVenta(v)),
     notas: [cfg.recibo.garantiaVenta],
   });
   const texto = [cfg.negocio.nombre + ". Factura " + numeroFactura(v) + ", " + formatoDia(v.fecha), "",
     ...v.items.map((i) => i.cantidad + " x " + i.nombre + ": " + moneda(r2(i.precio * i.cantidad)) + (i.garantiaDias ? " (garantia hasta " + formatoDia(garantiaHasta(v, i)) + ")" : "")),
-    "", "Total: " + moneda(netoVenta(v)), v.fiado && saldoVenta(v) > 0 ? "Saldo pendiente: " + moneda(saldoVenta(v)) : "", cfg.recibo.mensaje].filter((t, i, l) => t || l[i - 1]).join("\n");
+    "", "Total: " + moneda(netoVenta(v)), v.fiado && saldoVenta(v) > 0 ? "Saldo pendiente: " + moneda(saldoVenta(v)) : "", ...puntosRecibo(v), cfg.recibo.mensaje].filter((t, i, l) => t || l[i - 1]).join("\n");
   verRecibo("Factura", hoja, buscar("clientes", v.clienteId)?.telefono, texto, null, v.devuelta > 0 && diasDesde(v.fecha) < 1 && h("div", { clase: "resultado-grande" }, h("span", null, "Devuelta"), h("strong", null, moneda(v.devuelta))));
 }
 
@@ -358,6 +358,11 @@ function lineasComision(mes) { // sin mes: todas
   return lineas.sort((a, b) => Date.parse(b.fecha) - Date.parse(a.fecha));
 }
 
+// ----- Pagos redondos: se paga de 10 en 10 (Ajustes, Comisiones) y lo que sobra queda guardado para el proximo pago -----
+// Cada pago guarda en "dinero" cuanto se habia ganado y cuanto se entrego. La diferencia es lo guardado: se suma, asi dos equipos no se pisan.
+const guardadoComision = (persona, desde = () => true) => sumar(db.dinero.filter((d) => d.tipo === "comision" && typeof d.ganado === "number" && (!persona || d.persona === persona) && desde(d)), (d) => d.ganado - d.pagado);
+const redondearPago = (n) => { const m = cfg.comision.multiplo; return m > 0 ? r2(Math.max(0, Math.floor(r2(n) / m) * m)) : r2(Math.max(0, n)); };
+
 VISTAS.comisiones = {
   titulo: "Comisiones", ico: "comisiones", permiso: "comisiones",
   dibujar(cont) {
@@ -371,13 +376,15 @@ VISTAS.comisiones = {
       caja.replaceChildren(...personas.map((p) => {
         const suyas = todas.filter((l) => l.persona === p);
         const pendientes = suyas.filter((l) => !l.pagada);
-        const porPagar = sumar(pendientes, (l) => l.comision);
+        const nuevo = sumar(pendientes, (l) => l.comision), guardado = guardadoComision(p), porPagar = r2(nuevo + guardado), redondo = redondearPago(porPagar), queda = r2(porPagar - redondo);
         return h("article", { clase: "ficha" },
           h("div", { clase: "ficha-cabeza" }, h("div", null, h("strong", null, p), h("small", null, "Pagada " + moneda(sumar(suyas, (l) => (l.pagada ? l.comision : 0))))),
             h("div", { clase: "derecha" }, h("strong", { clase: "monto" }, moneda(porPagar)), h("small", null, "por pagar"))),
+          guardado !== 0 && h("small", null, "Incluye " + moneda(guardado) + " que quedaron del pago anterior."),
           suyas.length > 0 && h("details", null, h("summary", null, "Ver detalle (" + suyas.length + ")"), h("ul", null, suyas.map((l) => h("li", null,
             formatoDia(l.fecha) + ": " + l.texto + ". Ganancia " + moneda(l.ganancia) + ", " + l.pct + "% = " + moneda(l.comision) + (l.pagada ? " (pagada)" : ""))))),
-          porPagar > 0 && boton("Pagar " + moneda(porPagar), "secundario", () => pagarComision(p, pendientes, porPagar)));
+          porPagar > 0 && queda > 0 && h("small", null, redondo > 0 ? "Se pagan " + moneda(redondo) + " y quedan " + moneda(queda) + " para el proximo pago." : "Se paga al llegar a " + moneda(cfg.comision.multiplo) + "."),
+          redondo > 0 && boton("Pagar " + moneda(redondo), "secundario", () => pagarComision(p, pendientes, nuevo, redondo)));
       }));
       if (personas.length === 0) caja.append(h("p", { clase: "vacio" }, "Agrega vendedores y tecnicos en Ajustes, Equipo."));
     };
@@ -403,7 +410,7 @@ function totalesComision(lineas, mes) {
     h("h2", null, "Comisiones de " + nombreMes(mes)),
     h("div", { clase: "datos" }, dato("Total del mes", moneda(suma(lineas))), dato("Ya pagado", moneda(suma(pagadas)), "bueno"), dato("Falta por pagar", moneda(r2(suma(lineas) - suma(pagadas))), lineas.length > pagadas.length ? "ambar" : ""),
       dato("Por ventas", moneda(suma(lineas.filter(deAccesorios)))), dato("Por telefonos", moneda(suma(lineas.filter(deTelefonos)))), dato("Por reparaciones", moneda(suma(lineas.filter(delTaller))))),
-    h("p", { clase: "nota" }, "Dinero entregado en comisiones durante " + nombreMes(mes) + ": " + moneda(suma(enElMes)) + " (cuenta tambien lo que era de meses anteriores)."),
+    h("p", { clase: "nota" }, "Dinero entregado en comisiones durante " + nombreMes(mes) + ": " + moneda(r2(suma(enElMes) - guardadoComision("", (d) => fechaLocal(d.fecha).slice(0, 7) === mes))) + " (cuenta tambien lo que era de meses anteriores)."),
     meses.length > 1 && h("details", { clase: "mas-datos" }, h("summary", null, "Total por mes"), h("div", { clase: "cuentas" }, meses.map((m) => { const l = todas.filter((x) => x.mes === m), falta = suma(l.filter((x) => !x.pagada)); return h("p", null, nombreMes(m) + (falta ? " (faltan " + moneda(falta) + ")" : ""), h("b", null, moneda(suma(l)))); }))),
   ];
 }
@@ -414,20 +421,26 @@ function elegirMetodo(titulo, texto, otras = []) {
   return preguntar(titulo, [h("p", { clase: "texto" }, texto), campo("Se paga con", cual)], [["Pagar", "", () => cual.value], ...otras, ["Cancelar", "secundario", null]]);
 }
 // Cada bolsillo paga lo suyo: la comision de accesorios sale de la caja, la de telefonos de su dinero, y la de instalar o reparar del de reparaciones
-async function pagarComision(persona, pendientes, monto) {
-  const suma = (cuales) => sumar(pendientes.filter(cuales), (l) => l.comision), taller = suma(delTaller), telefonos = suma(deTelefonos), venta = r2(monto - taller - telefonos), t = turnoAbierto();
-  const partes = { ventas: venta, celulares: telefonos, reparaciones: taller }, con = Object.keys(partes).filter((a) => partes[a] > 0);
+// ganado: lo de ahora. monto: lo que se entrega, ya redondo (puede incluir lo guardado del pago anterior)
+async function pagarComision(persona, pendientes, ganado, monto) {
+  const suma = (cuales) => sumar(pendientes.filter(cuales), (l) => l.comision), taller = suma(delTaller), telefonos = suma(deTelefonos), venta = r2(ganado - taller - telefonos), t = turnoAbierto();
+  const queda = r2(ganado + guardadoComision(persona) - monto);
+  const partes = repartir(monto, ganado > 0 ? { ventas: venta, celulares: telefonos, reparaciones: taller } : { ventas: 1 });  const con = Object.keys(partes).filter((a) => partes[a] > 0);
   const donde = { ventas: "de la caja", celulares: "de telefonos", reparaciones: "de reparaciones" };
   const opciones = [...(con.length > 1 ? [["partes", "Efectivo: " + con.map((a) => moneda(partes[a]) + " " + donde[a]).join(con.length > 2 ? ", " : " y ")]] : []),
     ["ventas", "Efectivo de la caja (accesorios)"], ["celulares", "Efectivo de telefonos (aparte)"], ["reparaciones", "Efectivo de reparaciones (aparte)"], ...metodos().filter(([m]) => m !== "efectivo")];
   const cual = lista("origen", opciones, con.length > 1 ? "partes" : con[0] || "ventas");
   const como = await preguntar("Pagar " + moneda(monto) + " a " + persona, [campo("De donde sale el dinero", cual, t ? "En la caja hay " + moneda(efectivoEsperado(t)) + " en efectivo. Lo que salga de ahi se descuenta solo del cierre." : "La caja no esta abierta."),
-    h("p", { clase: "nota" }, "Por ventas " + moneda(venta) + ", por telefonos " + moneda(telefonos) + ", por instalar o reparar " + moneda(taller) + ".")],
+    h("p", { clase: "nota" }, "Por ventas " + moneda(venta) + ", por telefonos " + moneda(telefonos) + ", por instalar o reparar " + moneda(taller) + "."),
+    queda > 0 && h("p", { clase: "nota" }, "Pago redondo: los " + moneda(queda) + " que sobran quedan guardados para el proximo pago de " + persona + ".")],
   [["Pagar", "", () => cual.value], ["Ya se pago aparte, solo marcar", "secundario", "marcar"], ["Cancelar", "secundario", null]]);
   if (!como) return;
   const deUno = como in partes, enEfectivo = deUno || como === "partes";
-  const pago = como !== "marcar" && anotarDinero("comision", -monto, enEfectivo ? "efectivo" : como, "Comision de " + persona, deUno ? { area: como } : { partes });
-  if (pago && enEfectivo) {
+  const cuenta = { persona, ganado, pagado: monto };
+  // Pagada aparte: no mueve dinero, pero deja anotado lo que sobro
+  const pago = como === "marcar" ? anotarDinero("comision", 0, "interno", "Comision de " + persona + ", pagada aparte: " + moneda(monto), { ...cuenta, turnoId: null, area: "general" })
+    : anotarDinero("comision", -monto, enEfectivo ? "efectivo" : como, "Comision de " + persona, { ...cuenta, ...(deUno ? { area: como } : { partes }) });
+  if (como !== "marcar" && enEfectivo) {
     const sale = r2(-parteCaja(t)(pago));
     if (!t && sale > 0 && !(await confirmar("La caja no esta abierta: este pago no se descontara de ningun cierre. Lo mejor es abrir la caja primero.", "Pagar igual"))) return;
     if (t && sale > efectivoEsperado(t) && !(await confirmar("En la caja solo hay " + moneda(efectivoEsperado(t)) + " y se van a sacar " + moneda(sale) + ".", "Pagar igual"))) return;
@@ -445,8 +458,8 @@ async function pagarComision(persona, pendientes, monto) {
     if (l.item === undefined) r.comisionPagada = fecha;
     else r.items = r.items.map((i, n) => (n === l.item ? { ...i, comisionPagada: fecha } : i));
   }
-  if (pago) cambios.dinero = [pago];
+  cambios.dinero = [pago];
   await guardar(cambios);
   refrescar();
-  mostrarAviso("Comision marcada como pagada");
+  mostrarAviso("Comision pagada: " + moneda(monto) + (queda > 0 ? ". Quedan " + moneda(queda) + " para el proximo" : ""));
 }

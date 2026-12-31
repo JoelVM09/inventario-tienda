@@ -15,19 +15,54 @@ const articulosForro = () => db.articulos.filter((a) => a.inventario === "telefo
 const fotoForro = (f, clase) => h("img", { clase, src: direccionForro(f), alt: "Forro codigo " + codigoForro(f), loading: "lazy", decoding: "async", onerror: (ev) => ev.target.replaceWith(h("div", { clase: (clase || "") + " sin-foto" }, icono("inventario"))) });
 const marcoForro = (f, alTocar) => h("div", { clase: "cat-foto", onclick: alTocar || (() => verFoto(direccionForro(f), "Forro codigo " + codigoForro(f))) }, fotoForro(f));
 
-// modelo -> sus fotos
+// Cuantos forros hay de verdad: una foto puede ser de 2 o 3 iguales
+const unidadesForros = (lista, cuantos = (f) => f.cantidad) => lista.reduce((s, f) => s + Math.max(0, cuantos(f)), 0);
+const textoCantidad = (lista, cuantos) => { const n = unidadesForros(lista, cuantos); return plural(n, "forro", "forros") + (n !== lista.length ? " (" + plural(lista.length, "diseño", "diseños") + ")" : ""); };
+// Los modelos que se registraron juntos ("iPhone 13, iPhone 14") son un solo renglon: es el mismo forro.
+// Lo anotado solo para uno de ellos va en su propio renglon: puede no servirle al otro (un forro de 16 Pro Max y uno de 17 Pro Max).
 function forrosPorModelo(lista) {
-  const m = new Map();
-  for (const f of lista) for (const nombre of separarComas(f.modelos)) {
-    const clave = claveModelo(nombre);
-    if (!m.has(clave)) m.set(clave, { nombre, forros: [] });
-    if (!m.get(clave).forros.includes(f)) m.get(clave).forros.push(f);
+  const juntos = new Map();
+  for (const f of lista) {
+    const nombres = new Map(separarComas(f.modelos).map((m) => [claveModelo(m), m])), clave = [...nombres.keys()].sort().join("|");
+    if (!juntos.has(clave)) juntos.set(clave, { nombres, forros: [] });
+    juntos.get(clave).forros.push(f);
   }
-  return [...m].sort(([, a], [, b]) => a.nombre.localeCompare(b.nombre, "es", { numeric: true }));
+  return [...juntos].map(([clave, g]) => {
+    const modelos = [...g.nombres.values()].sort((a, b) => a.localeCompare(b, "es", { numeric: true }));
+    return [clave, { nombre: modelos.length > 1 ? modelos.slice(0, -1).join(", ") + " y " + modelos.at(-1) : modelos[0] || "Sin modelo", modelos, forros: g.forros }];
+  }).sort(([, a], [, b]) => a.nombre.localeCompare(b.nombre, "es", { numeric: true }));
 }
+const ordenarForros = (l) => [...l].sort((a, b) => precioForro(a) - precioForro(b) || a.numero - b.numero);
 const rangoPrecios = (lista) => { const p = lista.map(precioForro), a = Math.min(...p), b = Math.max(...p); return a === b ? moneda(a) : moneda(a) + " a " + moneda(b); };
-const filaModelo = ([clave, g], alTocar) => h("button", { type: "button", clase: "fila-elegir", onclick: () => alTocar(clave) }, fotoForro(g.forros[0], "mini"),
-  h("span", null, h("strong", null, g.nombre), h("small", null, plural(g.forros.length, "forro", "forros") + ", " + rangoPrecios(g.forros))), icono("flecha"));
+const filaModelo = ([clave, g], alTocar, cuantos) => h("button", { type: "button", clase: "fila-elegir", onclick: () => alTocar(clave) }, fotoForro(g.forros[0], "mini"),
+  h("span", null, h("strong", null, g.nombre), h("small", null, textoCantidad(g.forros, cuantos) + ", " + rangoPrecios(g.forros))), icono("flecha"));
+// Al abrir un modelo: los que se registraron para ese y para otro a la vez
+const forrosCompartidos = (lista, grupo) => ordenarForros(lista.filter((f) => !grupo.forros.includes(f) && grupo.modelos.every((m) => separarComas(f.modelos).some((x) => claveModelo(x) === claveModelo(m))))).map((f) => [f, separarComas(f.modelos).join(" y ")]);
+// Los de otro modelo que ya se comprobo que comparte forro con el que se busca: [forro, de cual es]
+function forrosCompatibles(lista, texto) {
+  const clave = claveModelo(texto), corta = clave.replace(/ [45]g$/, ""), es = (m) => esModelo(m, clave) || esModelo(m, corta);
+  if (!clave) return [];
+  const otros = db.compat.filter((c) => c.tipo === "Cover" && c.verificado && !c.descartado && c.modelos.some(es)).flatMap((c) => c.modelos).filter((m) => !es(m));
+  return ordenarForros(lista).filter((f) => !separarComas(f.modelos).some(es)).map((f) => [f, otros.find((m) => separarComas(f.modelos).some((x) => esModelo(x, claveModelo(m))))]).filter(([, m]) => m);
+}
+
+// ----- Contar por precio: lo que hay en fotos contra lo que dice el inventario -----
+const PRECIOS_FORRO = [100, 150, 200, 250, 300, 350, 400];
+function conteoForros() {
+  const m = new Map(PRECIOS_FORRO.map((p) => [p, { precio: p, fotos: 0, inventario: 0 }]));
+  const de = (p) => { if (!m.has(p)) m.set(p, { precio: p, fotos: 0, inventario: 0 }); return m.get(p); };
+  for (const f of forrosDisponibles()) de(precioForro(f)).fotos += f.cantidad;
+  for (const a of articulosForro()) if (a.cantidad > 0) de(a.precio).inventario += a.cantidad;
+  return [...m.values()].sort((a, b) => a.precio - b.precio);
+}
+function tablaConteo(alTocar) {
+  const filas = conteoForros(), total = { fotos: filas.reduce((s, x) => s + x.fotos, 0), inventario: filas.reduce((s, x) => s + x.inventario, 0) };
+  const resultado = ({ fotos, inventario: n }) => (!fotos && !n ? pastilla("No hay", "gris") : fotos === n ? pastilla("Cuadra", "verde") : n > fotos ? pastilla((n - fotos) + " sin foto", "ambar") : pastilla((fotos - n) + " de mas", "rojo"));
+  const celdas = (nombre, x) => [h("b", null, nombre), h("span", null, String(x.fotos)), h("span", null, String(x.inventario)), resultado(x)];
+  return h("div", { clase: "conteo-forros" }, h("div", { clase: "conteo-titulo" }, ["Forro de", "Biblioteca", "Inventario", ""].map((t) => h("span", null, t))),
+    filas.map((x) => h("button", { type: "button", disabled: !x.fotos, "aria-label": "Forros de " + x.precio + ": " + x.fotos + " en la biblioteca y " + x.inventario + " en el inventario", onclick: () => alTocar(x.precio) }, celdas("$" + x.precio.toLocaleString("es-DO"), x))),
+    h("div", { clase: "conteo-total" }, celdas("Todos", total)));
+}
 
 // ----- Vender una foto -----
 const forroEnCarrito = (id) => carrito.lineas.reduce((s, l) => s + (l.forro === id ? l.cantidad : 0), 0);
@@ -57,19 +92,31 @@ function volverForros(cuales) {
   return [...n].map(([id, cant]) => { const { agotado, ...f } = buscar("forros", id), cantidad = f.cantidad + cant; return { ...f, cantidad, ...(cantidad <= 0 && agotado ? { agotado } : {}) }; });
 }
 // En la caja: se escribe el modelo y se toca la foto
-let modeloCaja = "";
+const TITULO_COMPARTIDOS = "Tambien le sirven, anotados junto con otro modelo", TITULO_COMPATIBLES = "De otro modelo, ya comprobado que le sirve";
+let modeloCaja = "", grupoCaja = "";
 function escogerForro() {
   const texto = h("input", { type: "search", value: modeloCaja, placeholder: "Modelo o codigo: iPhone 11 Pro Max, 45", "aria-label": "Modelo o codigo del forro" }), caja = h("div");
+  const ruta = h("nav", { clase: "cat-ruta", "aria-label": "Modelo" }), tituloOtros = h("h3"), otros = h("div", { clase: "cat-rejilla" });
+  const quedan = (f) => f.cantidad - forroEnCarrito(f.id);
+  const opcion = (f, nota) => h("button", { type: "button", clase: "cat-articulo cat-opcion", "aria-label": "Vender forro " + detalleForro(f), onclick: () => { if (venderForro(f)) v.cerrar(); } },
+    marcoForro(f, () => {}), h("span", null, h("strong", null, moneda(precioForro(f))), h("small", null, "Codigo " + codigoForro(f) + (quedan(f) > 1 ? ", quedan " + quedan(f) : "")), nota && h("small", null, nota)));
   const pintar = () => {
     modeloCaja = texto.value.trim();
-    const libres = forrosDisponibles().filter((f) => f.cantidad > forroEnCarrito(f.id));
-    caja.className = modeloCaja ? "cat-rejilla" : "lista";
-    if (!modeloCaja) return listaPorPartes(caja, forrosPorModelo(libres), (x) => filaModelo(x, () => { texto.value = x[1].nombre; pintar(); }), "No hay forros en la biblioteca.");
-    listaPorPartes(caja, buscarForros(libres, modeloCaja), (f) => h("button", { type: "button", clase: "cat-articulo cat-opcion", "aria-label": "Vender forro " + detalleForro(f), onclick: () => { if (venderForro(f)) v.cerrar(); } },
-      marcoForro(f, () => {}), h("span", null, h("strong", null, moneda(precioForro(f))), h("small", null, "Codigo " + codigoForro(f) + (f.cantidad > 1 ? ", quedan " + f.cantidad : "")))), "No hay forros con ese modelo o codigo.", 24);
+    const libres = forrosDisponibles().filter((f) => quedan(f) > 0), grupos = forrosPorModelo(libres), grupo = !modeloCaja && grupos.find(([c]) => c === grupoCaja)?.[1];
+    if (!grupo) grupoCaja = "";
+    ruta.hidden = !grupo;
+    if (grupo) rellenar(ruta, boton("Todos los modelos", "enlace", () => { grupoCaja = ""; pintar(); }), " / ", h("b", null, grupo.nombre));
+    const sirven = grupo ? forrosCompartidos(libres, grupo) : modeloCaja ? forrosCompatibles(libres, modeloCaja) : [];
+    tituloOtros.textContent = grupo ? TITULO_COMPARTIDOS : TITULO_COMPATIBLES;
+    otros.hidden = tituloOtros.hidden = sirven.length === 0;
+    listaPorPartes(otros, sirven, ([f, de]) => opcion(f, "Es de " + de), "", 12);
+    caja.className = modeloCaja || grupo ? "cat-rejilla" : "lista";
+    if (grupo) listaPorPartes(caja, ordenarForros(grupo.forros), (f) => opcion(f), "", 24);
+    else if (!modeloCaja) listaPorPartes(caja, grupos, (x) => filaModelo(x, (c) => { grupoCaja = c; pintar(); }, quedan), "No hay forros en la biblioteca.");
+    else listaPorPartes(caja, buscarForros(libres, modeloCaja), (f) => opcion(f), "No hay forros con ese modelo o codigo.", 24);
   };
   texto.addEventListener("input", esperar(pintar));
-  const v = ventana({ titulo: "Escoger forro por foto", ancho: "grande", cuerpo: h("div", { clase: "apilado" }, texto, caja) });
+  const v = ventana({ titulo: "Escoger forro por foto", ancho: "grande", cuerpo: h("div", { clase: "apilado" }, texto, ruta, caja, tituloOtros, otros) });
   pintar();
 }
 // Si lo escrito es un modelo de la biblioteca salen solo los suyos: "iPhone 11" no trae los de "iPhone 11 Pro Max"
@@ -79,23 +126,25 @@ function buscarForros(lista, texto) {
 }
 
 // ----- La pantalla -----
-const filtroForros = { ver: "hay", texto: "", elegir: false };
+const filtroForros = { ver: "hay", texto: "", grupo: "", precio: 0, elegir: false }; // grupo: los modelos abiertos; precio: 0 = todos
 const elegidosForro = new Set();
+let conteoAbierto = false;
 VISTAS.forros = {
   titulo: "Biblioteca de forros", ico: "camara", permiso: "inventario",
   dibujar(cont) {
     const f = filtroForros, edita = puede("editar");
     const texto = h("input", { type: "search", value: f.texto, placeholder: "Buscar por modelo o codigo", "aria-label": "Buscar forro" });
     const acciones = h("div", { clase: "acciones-vista" }), resumen = h("div", { clase: "datos" }), nota = h("p", { clase: "nota" }), ruta = h("nav", { clase: "cat-ruta", "aria-label": "Modelo" }), caja = h("div"), barra = h("div", { clase: "acciones" });
-    const buscarTexto = (t) => { f.texto = texto.value = t; elegidosForro.clear(); pintar(); };
+    const conteo = h("details", { clase: "mas-datos", open: conteoAbierto, ontoggle: () => { conteoAbierto = conteo.open; } }), tituloOtros = h("h3"), otros = h("div", { clase: "cat-rejilla" });
+    const ir = (cambios) => { Object.assign(f, cambios); texto.value = f.texto; elegidosForro.clear(); pintar(); };
     const pintarBarraForros = () => {
       barra.hidden = !f.elegir;
       if (f.elegir) rellenar(barra, h("b", null, plural(elegidosForro.size, "elegido", "elegidos")), elegidosForro.size > 0 && boton("Borrar los elegidos", "secundario peligro", () => quitarForros([...elegidosForro])));
     };
-    const tarjeta = (x) => {
+    const tarjeta = (x, nota) => {
       const a = buscar("articulos", x.articulo), vendido = x.cantidad <= 0;
       const elegido = () => elegidosForro.has(x.id);
-      const caja = h("article", { clase: "cat-articulo" + (elegido() ? " elegido" : "") }, marcoForro(x, f.elegir && (() => tocar())), h("div", null, h("strong", null, "Codigo " + codigoForro(x)), h("small", null, separarComas(x.modelos).join(", ")), x.nota && h("small", null, x.nota),
+      const caja = h("article", { clase: "cat-articulo" + (elegido() ? " elegido" : "") }, marcoForro(x, f.elegir && (() => tocar())), h("div", null, h("strong", null, "Codigo " + codigoForro(x)), h("small", null, separarComas(x.modelos).join(", ")), x.nota && h("small", null, x.nota), nota && h("small", { clase: "cat-sirve" }, nota),
         !a && pastilla("Sin articulo", "rojo"), x.cantidad > 1 && pastilla("Quedan " + x.cantidad, "azul"), vendido && x.agotado && h("small", null, "Vendido el " + formatoDia(x.agotado))),
       h("div", { clase: "cat-pie" }, h("b", null, moneda(precioForro(x))),
         f.elegir ? marca("elegir", "Elegir", elegido(), { onchange: () => tocar() }) : [!vendido && puede("caja") && boton("Vender", "", () => venderForro(x)),
@@ -105,24 +154,35 @@ VISTAS.forros = {
       return caja;
     };
     const pintar = () => {
-      const hay = forrosDisponibles(), vendidos = forrosVendidos(), lista = f.ver === "hay" ? hay : vendidos;
+      const todos = forrosDisponibles(), vendidos = forrosVendidos(), hay = f.precio ? todos.filter((x) => precioForro(x) === f.precio) : todos;
       for (const id of elegidosForro) if (!buscar("forros", id)) elegidosForro.delete(id);
-      const grupos = forrosPorModelo(hay);
-      rellenar(acciones, edita && sesion && boton("+ Agregar fotos", "", () => agregarForros(f.texto && grupos.find(([c]) => c === claveModelo(f.texto))?.[1].nombre)),
+      const grupos = forrosPorModelo(hay), abierto = f.ver === "hay" && !f.texto && grupos.find(([c]) => c === f.grupo)?.[1];
+      if (!abierto) f.grupo = "";
+      const lista = f.ver !== "hay" ? vendidos : abierto ? abierto.forros : hay;
+      rellenar(acciones, edita && sesion && boton("+ Agregar fotos", "", () => agregarForros((abierto ? abierto.modelos : f.texto && grupos.find(([, g]) => g.modelos.some((m) => claveModelo(m) === claveModelo(f.texto)))?.[1].modelos || []).join(", "))),
         edita && db.forros.length > 0 && boton(f.elegir ? "Terminar" : "Elegir varios", "secundario", () => { f.elegir = !f.elegir; elegidosForro.clear(); pintar(); }));
-      resumen.replaceChildren(dato("Forros con foto", String(sumar(hay, (x) => x.cantidad))), dato("Modelos", String(grupos.length)));
+      resumen.replaceChildren(dato("Forros disponibles", String(unidadesForros(hay))), dato("Diseños con foto", String(hay.length)), dato("Modelos", String(new Set(hay.flatMap((x) => separarComas(x.modelos).map(claveModelo))).size)));
+      conteo.hidden = f.ver !== "hay" || !!f.texto || !!abierto || !!f.precio || !todos.length;
+      rellenar(conteo, h("summary", null, "Contar por precio contra el inventario"), tablaConteo((precio) => ir({ precio })),
+        h("p", { clase: "nota" }, "Toca un precio para ver sus forros. \"Sin foto\": estan en el inventario y les falta la foto. \"De mas\": hay mas en la biblioteca que en el inventario, cuentalos."));
       nota.textContent = !sesion ? "La biblioteca guarda las fotos en la nube: entra con la cuenta de la tienda para usarla."
         : f.ver === "hay" ? "Al vender uno desde su foto, sale de aqui y del catalogo. Si se vendio sin tocar la foto, borralo." : "Vendidos en los ultimos " + DIAS_VENDIDO + " dias. Despues se borran solos.";
-      const porModelo = !f.texto && f.ver === "hay" && !f.elegir;
-      ruta.hidden = !f.texto;
-      rellenar(ruta, boton("Todos los modelos", "enlace", () => buscarTexto("")), " / ", h("b", null, f.texto));
+      const porModelo = !f.texto && !abierto && f.ver === "hay" && !f.elegir;
+      const donde = [f.precio && "Forros de " + moneda(f.precio), abierto ? abierto.nombre : f.texto].filter(Boolean);
+      ruta.hidden = donde.length === 0;
+      rellenar(ruta, boton("Todos los modelos", "enlace", () => ir({ texto: "", grupo: "", precio: 0 })),
+        donde.map((t, n) => [" / ", n < donde.length - 1 ? boton(t, "enlace", () => ir({ texto: "", grupo: "" })) : h("b", null, t)]));
+      const sirven = f.ver !== "hay" || f.elegir ? [] : abierto ? forrosCompartidos(hay, abierto) : forrosCompatibles(hay, f.texto);
+      tituloOtros.textContent = abierto ? TITULO_COMPARTIDOS : TITULO_COMPATIBLES;
+      otros.hidden = tituloOtros.hidden = sirven.length === 0;
+      listaPorPartes(otros, sirven, ([x, de]) => tarjeta(x, "Es de " + de), "", 12);
       caja.className = porModelo && lista.length ? "lista" : "cat-rejilla";
-      if (porModelo) listaPorPartes(caja, grupos, (g) => filaModelo(g, () => buscarTexto(g[1].nombre)), "Todavia no hay forros. Toca Agregar fotos para empezar.");
-      else listaPorPartes(caja, f.texto ? buscarForros(lista, f.texto) : [...lista].sort((a, b) => (b.agotado || b.creado || "").localeCompare(a.agotado || a.creado || "")), tarjeta, f.texto ? "No hay forros con ese modelo o codigo." : f.ver === "hay" ? "Todavia no hay forros." : "Ningun forro vendido en estos dias.", 30);
+      if (porModelo) listaPorPartes(caja, grupos, (g) => filaModelo(g, (grupo) => ir({ grupo })), "Todavia no hay forros. Toca Agregar fotos para empezar.");
+      else listaPorPartes(caja, f.texto ? buscarForros(lista, f.texto) : abierto ? ordenarForros(lista) : [...lista].sort((a, b) => (b.agotado || b.creado || "").localeCompare(a.agotado || a.creado || "")), (x) => tarjeta(x), f.texto ? "No hay forros con ese modelo o codigo." : f.ver === "hay" ? "Todavia no hay forros." : "Ningun forro vendido en estos dias.", 30);
       pintarBarraForros();
     };
-    texto.addEventListener("input", esperar(() => { f.texto = texto.value.trim(); elegidosForro.clear(); pintar(); }));
-    agregar(cont, acciones, resumen, h("div", { clase: "buscar" }, texto), pestanas([["hay", "Disponibles"], ["vendidos", "Vendidos"]], f.ver, (x) => { f.ver = x; elegidosForro.clear(); pintar(); }), nota, ruta, barra, caja);
+    texto.addEventListener("input", esperar(() => { f.texto = texto.value.trim(); f.grupo = ""; elegidosForro.clear(); pintar(); }));
+    agregar(cont, acciones, resumen, h("div", { clase: "buscar" }, texto), pestanas([["hay", "Disponibles"], ["vendidos", "Vendidos"]], f.ver, (x) => ir({ ver: x, grupo: "", precio: 0 })), conteo, nota, ruta, barra, caja, tituloOtros, otros);
     pintar();
     limpiarForros();
     return pintar;
@@ -136,18 +196,23 @@ async function subirFotoForro(id, imagen) {
 }
 function agregarForros(modelo) {
   if (articulosForro().length === 0) return avisar("Primero crea en Inventario los forros generales por precio, por ejemplo Forro de 200, en la categoria Cover.");
-  const fotos = []; // { id, imagen }
+  const fotos = []; // { id, imagen, cantidad }
   const vista = h("div", { clase: "fotos" }), cuenta = h("p", { clase: "nota", role: "status" });
   let subiendo = false;
-  const pintar = () => {
-    cuenta.textContent = fotos.length ? plural(fotos.length, "foto lista", "fotos listas") + " para subir." : "Escoge las fotos de todos los forros de este modelo que tengan el mismo precio.";
-    vista.replaceChildren(...fotos.map((x) => h("button", { type: "button", clase: "quitar-foto", "aria-label": "Quitar esta foto", onclick: () => { if (subiendo) return; fotos.splice(fotos.indexOf(x), 1); pintar(); } }, h("img", { src: x.imagen, alt: "" }), h("b", null, "\u00d7"))));
+  const cuantos = (x) => Math.max(1, Math.round(numero(x.cantidad))), suman = () => fotos.reduce((s, x) => s + cuantos(x), 0);
+  const contar = () => {
+    cuenta.textContent = fotos.length ? plural(fotos.length, "foto lista", "fotos listas") + " para subir, " + plural(suman(), "forro", "forros") + " en total. Si tienes varios iguales, escribe cuantos debajo de su foto." : "Escoge las fotos de todos los forros de este modelo que tengan el mismo precio.";
   };
-  const modelos = campoModelos(modelo || "", "Normalmente uno solo. Pon varios si el mismo forro les sirve.");
+  const pintar = () => {
+    contar();
+    vista.replaceChildren(...fotos.map((x, n) => h("div", { clase: "foto-cuantos" }, h("button", { type: "button", clase: "quitar-foto", "aria-label": "Quitar esta foto", onclick: () => { if (subiendo) return; fotos.splice(fotos.indexOf(x), 1); pintar(); } }, h("img", { src: x.imagen, alt: "" }), h("b", null, "\u00d7")),
+      h("label", null, "Cuantos hay", h("input", { type: "number", inputmode: "numeric", min: 1, step: 1, required: true, value: x.cantidad, "aria-label": "Cuantos hay de la foto " + (n + 1), onfocus: (ev) => ev.target.select(), oninput: (ev) => { x.cantidad = ev.target.value; contar(); } })))));
+  };
+  const modelos = campoModelos(modelo || "", "Pon varios si el mismo forro les sirve: saldran juntos en la biblioteca.");
   formulario({
     titulo: "Agregar fotos de forros", guardar: "Subir fotos", ancho: "media",
     campos: [modelos.nodo, campo("Cual forro del inventario es", listaArticulosForro(), "De ahi sale el precio. La cantidad del inventario no cambia."),
-      botonesFoto(async (archivo) => { const imagen = await reducirImagen(archivo, 700, 0.75); fotos.push({ id: nuevoId(), imagen }); pintar(); }, true), cuenta, vista,
+      botonesFoto(async (archivo) => { const imagen = await reducirImagen(archivo, 700, 0.75); fotos.push({ id: nuevoId(), imagen, cantidad: 1 }); pintar(); }, true), cuenta, vista,
       campo("Nota (opcional)", entrada("nota", "", { maxlength: 80, placeholder: "Con soporte, transparente..." }), "El cliente la ve en el catalogo.")],
     async alGuardar(d) {
       const a = buscar("articulos", d.articulo);
@@ -155,7 +220,7 @@ function agregarForros(modelo) {
       if (!a) { await avisar("Escoge cual forro del inventario es."); return false; }
       if (!fotos.length) { await avisar("Escoge al menos una foto."); return false; }
       subiendo = true;
-      const total = fotos.length;
+      const total = fotos.length, unidades = suman();
       let motivo = "";
       try {
         while (fotos.length && !motivo) { // de 6 en 6: lo que ya subio queda guardado aunque se corte el internet
@@ -166,12 +231,12 @@ function agregarForros(modelo) {
           const bien = parte.filter((_, n) => r[n].status === "fulfilled");
           if (!bien.length) break;
           const desde = siguiente("forros", "numero");
-          await guardar({ forros: bien.map((x, n) => ({ id: x.id, numero: desde + n, ...conSerie(), modelos: d.modelos, articulo: a.id, precio: a.precio, cantidad: 1, nota: d.nota, creado: ahoraISO(), usuario: usuarioNombre() })) });
+          await guardar({ forros: bien.map((x, n) => ({ id: x.id, numero: desde + n, ...conSerie(), modelos: d.modelos, articulo: a.id, precio: a.precio, cantidad: cuantos(x), nota: d.nota, creado: ahoraISO(), usuario: usuarioNombre() })) });
           for (const x of bien) fotos.splice(fotos.indexOf(x), 1);
         }
       } finally { subiendo = false; pintar(); refrescar(); }
       if (fotos.length) { await avisar("Subieron " + (total - fotos.length) + " de " + total + ". " + motivo + "\nLas que faltan siguen aqui: toca Subir fotos otra vez."); return false; }
-      mostrarAviso(plural(total, "forro agregado", "forros agregados"));
+      mostrarAviso(plural(unidades, "forro agregado", "forros agregados"));
     },
   });
   pintar();

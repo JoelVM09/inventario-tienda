@@ -7,22 +7,32 @@ function puntosGanados(x) { // x: una venta o una reparacion
   if (x.items) return saldoVenta(x) > 0 ? 0 : Math.max(0, Math.floor(netoVenta(x) / x.puntosCada));
   return x.estado === "entregado" && saldoOrden(x) === 0 ? Math.floor(x.precio / x.puntosCada) : 0;
 }
-function detallePuntos(id) {
-  const c = buscar("clientes", id);
-  const r = { ganados: 0, usados: 0, referidos: 0, ajustes: (c?.puntosAjustes || []).reduce((s, a) => s + a.puntos, 0) };
+// La cuenta de todos los clientes en un solo recorrido: id -> { ganados, usados, referidos, ajustes, recomendados, total }
+function todosLosPuntos() {
+  const r = new Map(db.clientes.map((c) => [c.id, { ganados: 0, usados: 0, referidos: 0, ajustes: (c.puntosAjustes || []).reduce((s, a) => s + a.puntos, 0), recomendados: [], total: 0 }]));
   const compraron = new Set();
-  for (const v of db.ventas) { if (v.anulada || !v.clienteId) continue; if (netoVenta(v) > 0) compraron.add(v.clienteId); if (v.clienteId === id) { r.ganados += puntosGanados(v); r.usados += v.puntosUsados || 0; } }
-  for (const o of db.ordenes) { if (o.estado !== "entregado" || !o.clienteId) continue; if (o.precio > 0) compraron.add(o.clienteId); if (o.clienteId === id) r.ganados += puntosGanados(o); }
-  r.recomendados = db.clientes.filter((x) => x.referidoPor === id);
-  for (const x of r.recomendados) if (compraron.has(x.id)) r.referidos += x.referidoPremio || 0;
-  r.total = Math.max(0, r.ganados + r.referidos + r.ajustes - r.usados);
+  for (const v of db.ventas) { if (v.anulada || !v.clienteId) continue; if (netoVenta(v) > 0) compraron.add(v.clienteId); const x = r.get(v.clienteId); if (x) { x.ganados += puntosGanados(v); x.usados += v.puntosUsados || 0; } }
+  for (const o of db.ordenes) { if (o.estado !== "entregado" || !o.clienteId) continue; if (o.precio > 0) compraron.add(o.clienteId); const x = r.get(o.clienteId); if (x) x.ganados += puntosGanados(o); }
+  for (const c of db.clientes) { const x = c.referidoPor && r.get(c.referidoPor); if (x) { x.recomendados.push(c); if (compraron.has(c.id)) x.referidos += c.referidoPremio || 0; } }
+  for (const x of r.values()) x.total = Math.max(0, x.ganados + x.referidos + x.ajustes - x.usados);
   return r;
 }
+const detallePuntos = (id) => todosLosPuntos().get(id) || { ganados: 0, usados: 0, referidos: 0, ajustes: 0, recomendados: [], total: 0 };
 const puntosDe = (id) => (id ? detallePuntos(id).total : 0);
+// No se pueden usar hasta juntar el minimo (Ajustes, Puntos)
+const alcanzanPuntos = (n) => n > 0 && n >= cfg.puntos.minimo;
+const textoFaltan = (n) => (alcanzanPuntos(n) ? "Ya los puede usar: valen " + moneda(r2(n * cfg.puntos.valor)) + "." : "Le faltan " + (cfg.puntos.minimo - n) + " para poder usarlos (desde " + cfg.puntos.minimo + ").");
+const pastillaPuntos = (n) => pastilla(plural(n, "punto", "puntos"), alcanzanPuntos(n) ? "verde" : "azul");
+// Lo que dice el recibo del cliente. x: la venta o la reparacion
+function puntosRecibo(x) {
+  if (!cfg.puntos.activo || x.anulada || !buscar("clientes", x.clienteId)) return [];
+  const gano = puntosGanados(x), tiene = puntosDe(x.clienteId);
+  return [gano > 0 && "Puntos ganados: " + gano, "Puntos que tiene: " + tiene + (alcanzanPuntos(tiene) ? " (valen " + moneda(r2(tiene * cfg.puntos.valor)) + ")" : cfg.puntos.minimo > 1 ? " (se usan desde " + cfg.puntos.minimo + ")" : "")].filter(Boolean);
+}
 function zonaPuntos(c) {
   if (!cfg.puntos.activo && !cfg.referidos.activo) return null;
   const p = detallePuntos(c.id), quien = c.referidoPor && buscar("clientes", c.referidoPor);
-  return h("section", { clase: "ficha" }, h("h3", null, "Puntos"), h("div", { clase: "datos" }, dato("Tiene", String(p.total)), dato("Valen", moneda(r2(p.total * cfg.puntos.valor)))),
+  return h("section", { clase: "ficha" }, h("h3", null, "Puntos"), h("div", { clase: "datos" }, dato("Tiene", String(p.total)), dato("Valen", moneda(r2(p.total * cfg.puntos.valor)))), p.total > 0 && h("p", { clase: alcanzanPuntos(p.total) ? "bueno" : "nota" }, textoFaltan(p.total)),
     h("small", null, "Por compras " + p.ganados + ", por recomendar " + p.referidos + ", ajustes " + p.ajustes + ", usados " + p.usados + "."),
     quien && h("p", null, "Lo recomendo ", h("a", { href: "#/clientes/" + quien.id }, quien.nombre)), p.recomendados.length > 0 && h("p", null, "Ha recomendado a: " + p.recomendados.map((x) => x.nombre).join(", ")),
     boton("Ajustar puntos", "secundario", () => formulario({
@@ -165,18 +175,46 @@ VISTAS.cotizaciones = {
 // ----- Sustitutos: si algo esta en 0, lo que sirve igual y SI hay en la tienda -----
 function alternativas(a) {
   const tipo = tipoArticulo(a), seccion = seccionCompat(tipo), r = new Map();
-  const poner = (x, por) => { if (x.id !== a.id && x.cantidad > 0 && !r.has(x.id)) r.set(x.id, [x, por]); };
+  const poner = (x, por, seguro = true) => { if (x.id !== a.id && x.cantidad > 0 && (!r.has(x.id) || (seguro && !r.get(x.id)[2]))) r.set(x.id, [x, por, seguro]); };
   for (const x of db.articulos) if (x.inventario === a.inventario && ((a.familia && x.familia === a.familia) || simple(x.nombre) === simple(a.nombre))) poner(x, "Es el mismo, en otra variante");
   if (!tipo) return [...r.values()];
   const modelos = separarComas(a.modelos).length ? separarComas(a.modelos) : [...new Set(db.compat.flatMap((c) => c.modelos))].filter((m) => sirvePara(a, m));
-  for (const m of modelos) { const clave = claveModelo(m); for (const [x, por] of articulosPara(clave, seccion === "piezas" ? clave : clave.replace(/ [45]g$/, ""), seccion, tipo)) poner(x, m + ": " + por[0].toLowerCase() + por.slice(1)); }
+  for (const m of modelos) { const clave = claveModelo(m); for (const [x, por, seguro] of articulosPara(clave, seccion === "piezas" ? clave : clave.replace(/ [45]g$/, ""), seccion, tipo)) poner(x, m + ": " + por[0].toLowerCase() + por.slice(1), seguro); }
   return [...r.values()];
 }
+// Se escribio algo que no hay: lo que si queda y ya se comprobo que le sirve a ese modelo. Solo grupos verificados.
+// texto: "pantalla iphone 11 pro". Devuelve [articulo, por que]
+function sugeridos(texto, inventario = "todos") {
+  const escrito = claveModelo(texto), como = { nombre: escrito, variante: "" };
+  if (!escrito) return [];
+  // El modelo mas largo que aparece en lo escrito. "A15" basta para "Samsung A15"
+  const claves = [...new Set(db.compat.filter((c) => c.verificado && !c.descartado).flatMap((c) => c.modelos.map(claveModelo)))].sort((a, b) => b.length - a.length);
+  const corto = (k) => { const x = k.replace(/^\S+ /, ""); return x !== k && /^[a-z]+\d/.test(x) ? x : ""; };
+  const clave = claves.find((k) => sirvePara(como, k)) || claves.find((k) => corto(k) && sirvePara(como, corto(k)));
+  if (!clave) return [];
+  const dicho = sirvePara(como, clave) ? clave : corto(clave), buscado = db.compat.flatMap((c) => c.modelos).find((m) => claveModelo(m) === clave), resto = (" " + escrito + " ").replace(" " + dicho + " ", " ").trim(), r = [];
+  for (const [seccion, inv] of [["accesorios", "telefonos"], ["piezas", "piezas"]]) {
+    if (inventario !== "todos" && inventario !== inv) continue;
+    if (seccion === "piezas" && /^[45]g\b/.test(resto)) continue; // por dentro, el 4G y el 5G no son iguales
+    const tipo = tipoArticulo({ inventario: inv, categoria: "", nombre: resto }), sinTipo = tipo === "Otro" || tipo === "Otra pieza";
+    if (sinTipo && resto.replace(/^[45]g\b/, "").trim()) continue; // "cargador iphone 11": no se sabe que es, mejor no sugerir
+    for (const [a, por, seguro] of articulosPara(clave, clave, seccion, sinTipo ? "todos" : tipo)) if (seguro && a.cantidad > 0) r.push([a, por.startsWith("Sirve por ser") ? "Comprobado: tambien le sirve al " + buscado : por]);
+  }
+  return r;
+}
+// Se pone debajo de una busqueda. hay: si la busqueda ya encontro algo con existencia
+function pintarSugeridos(caja, texto, inventario, hay, dibujarUno = ([a, por]) => renglonCompat(a, por), sirve = () => true) {
+  const l = hay || !texto.trim() ? [] : sugeridos(texto, inventario).filter(([a]) => sirve(a));
+  caja.hidden = l.length === 0;
+  rellenar(caja, l.length > 0 && [h("h3", null, "No hay disponible, pero esto le sirve (ya comprobado)"), h("div", { clase: "lista" }, l.slice(0, 12).map(dibujarUno))]);
+}
 function verAgotado(a) {
-  const otros = alternativas(a);
+  const otros = alternativas(a), seguros = otros.filter(([, , si]) => si), dudosos = otros.filter(([, , si]) => !si);
   const v = ventana({ titulo: "Agotado: " + nombreCompleto(a), cuerpo: [
-    h("h3", null, otros.length ? "Esto sirve y lo tienes ahora" : "No hay otro igual en la tienda"), otros.length ? h("div", { clase: "lista" }, otros.map(([x, por]) => renglonCompat(x, por)))
-      : h("p", { clase: "nota" }, "Se busca por los modelos de cada articulo y por los grupos de Compatibilidad." + (a.modelos ? "" : " Este articulo no tiene modelos escritos: agregalos para encontrar mas.")),
+    h("h3", null, seguros.length ? "Esto le sirve y lo tienes ahora" : "No hay otro comprobado en la tienda"), seguros.length > 0 && h("div", { clase: "lista" }, seguros.map(([x, por]) => renglonCompat(x, por))),
+    dudosos.length > 0 && h("details", { clase: "mas-datos", open: seguros.length === 0 }, h("summary", null, "Podrian servir, sin comprobar (" + dudosos.length + ")"), h("div", { clase: "lista" }, dudosos.map(([x, por]) => renglonCompat(x, por)))),
+    otros.length === 0
+      && h("p", { clase: "nota" }, "Se busca por los modelos de cada articulo y por los grupos de Compatibilidad." + (a.modelos ? "" : " Este articulo no tiene modelos escritos: agregalos para encontrar mas.")),
     puede(["caja", "ventas", "clientes", "reparaciones"]) && boton("Anotar cliente en lista de espera", "secundario", () => { v.cerrar(); editarEspera(null, { articuloId: a.id, que: nombreCompleto(a) }); })] });
 }
 
@@ -184,18 +222,18 @@ function verAgotado(a) {
 const ESTADOS_ESPERA = { esperando: ["Esperando", "azul"], avisado: ["Avisado", "morado"], cerrada: ["Cerrada", "gris"] };
 const FOTOS_ESPERA = 3; // van dentro del registro, por eso son pocas y pequeñas
 // Covers, protectores y piezas se buscan por modelo. Lo demas (cables, cargadores, cabezas...) por su categoria y las palabras escritas
-const TIPOS_POR_MODELO = Object.values(SECCIONES_COMPAT).flatMap((s) => s.tipos).filter((t) => !t.startsWith("Otr"));
+const tiposPorModelo = () => [...SECCIONES_COMPAT.accesorios.tipos, ...tiposPieza()].filter((t) => !t.startsWith("Otr"));
 const raizTipo = (t) => simple(t).trim().replace(/s$/, "").replace(/([dl]o|a|e|u)re$/, "$1r"); // "Cargadores" y "Cargador" son lo mismo
 function tiposEspera(actual) {
-  const r = TIPOS_POR_MODELO.slice(0, 2);
+  const r = tiposPorModelo().slice(0, 2);
   for (const t of [...cfg.categorias.telefonos, "Cargadores", "Cables", "Cabezas", "Audifonos"]) if (!/cover|funda|forro|case|protector|cristal|mica|pantalla|^otros?$/.test(simple(t)) && !r.some((x) => raizTipo(x) === raizTipo(t))) r.push(t);
-  return [...new Set([...r, ...TIPOS_POR_MODELO.slice(2), ...(actual ? [actual] : [])])];
+  return [...new Set([...r, ...tiposPorModelo().slice(2), ...(actual ? [actual] : [])])];
 }
 // Lo que ya hay en la tienda para esa espera
 function llegoPara(e) {
   const a = e.articuloId && buscar("articulos", e.articuloId);
   if (a) return a.cantidad > 0 ? [a] : [];
-  if (e.tipo && !TIPOS_POR_MODELO.includes(e.tipo)) {
+  if (e.tipo && !tiposPorModelo().includes(e.tipo)) {
     const raiz = raizTipo(e.tipo), palabras = simple(e.modelo || e.que).split(/[^a-z0-9+]+/).filter(Boolean).map((p) => (p.length > 4 ? p.replace(/s$/, "") : p));
     const tiene = (x) => { const texto = " " + simple(textoArticulo(x)).replace(/[^a-z0-9+]+/g, " ") + " "; return palabras.every((p) => texto.includes((p.length < 3 ? " " + p + " " : p))); };
     return db.articulos.filter((x) => x.inventario === "telefonos" && x.cantidad > 0 && (raizTipo(x.categoria) === raiz || simple(x.nombre).startsWith(raiz)) && (tiene(x) || (e.modelo && sirvePara(x, e.modelo))));
@@ -205,7 +243,7 @@ function llegoPara(e) {
   for (const seccion of e.tipo ? [seccionCompat(e.tipo)] : ["accesorios", "piezas"]) r.push(...articulosPara(clave, seccion === "piezas" ? clave : clave.replace(/ [45]g$/, ""), seccion, e.tipo || "todos").map(([x]) => x));
   return r.filter((x) => x.cantidad > 0);
 }
-const esperasListas = () => db.espera.filter((e) => e.estado === "esperando" && llegoPara(e).length > 0);
+const esperasListas = () => db.espera.filter((e) => e.estado === "esperando" && (e.conseguido || llegoPara(e).length > 0));
 
 function editarEspera(e, inicial = {}) {
   const a = { ...inicial, ...(e || {}) };
@@ -214,7 +252,7 @@ function editarEspera(e, inicial = {}) {
   let articuloId = a.articuloId || "";
   const cual = h("p", { clase: "nota" }), que = entrada("que", a.que, { required: true, maxlength: 100, placeholder: "Cover transparente" });
   const tipo = lista("tipo", [["", "Cualquiera"], ...tiposEspera(a.tipo).map((t) => [t, t])], a.tipo || "");
-  const libre = () => tipo.value !== "" && !TIPOS_POR_MODELO.includes(tipo.value); // cable, cargador, cabeza... no necesitan modelo
+  const libre = () => tipo.value !== "" && !tiposPorModelo().includes(tipo.value); // cable, cargador, cabeza... no necesitan modelo
   const pintar = () => { const x = articuloId && buscar("articulos", articuloId); rellenar(cual, x ? "Avisa cuando haya: " + nombreCompleto(x) + " " : libre() ? "Avisa cuando haya algo de " + tipo.value + " con las palabras de " + (modelo.value.trim() ? "ese modelo. " : "lo que busca. ") : "Avisa cuando entre algo de ese tipo para ese modelo. ", x && boton("Quitar", "enlace", () => { articuloId = ""; pintar(); })); porModelo.hidden = !!x; textoModelo.textContent = libre() ? "Modelo o medida (opcional)" : "Para que modelo"; modelo.placeholder = libre() ? "Tipo C, 2 metros" : "Samsung A54"; };
   const modelo = entrada("modelo", a.modelo, { maxlength: 60 }), textoModelo = h("span");
   const porModelo = dos(campo("Que tipo", tipo), campo(textoModelo, modelo));
@@ -249,22 +287,25 @@ VISTAS.espera = {
   titulo: "Lista de espera", ico: "espera", permiso: ["caja", "ventas", "clientes", "reparaciones"],
   dibujar(cont) {
     const caja = h("div", { clase: "rejilla" }), resumen = h("div");
-    const cambiar = async (e, estado) => { await guardar({ espera: [{ ...buscar("espera", e.id), estado, ...(estado === "avisado" && { avisado: ahoraISO() }) }] }); pintar(); };
+    const poner = async (e, cambios) => { const actual = buscar("espera", e.id); if (actual) await guardar({ espera: [{ ...actual, ...cambios }] }); pintar(); };
+    const cambiar = (e, estado) => poner(e, { estado, ...(estado === "avisado" && { avisado: ahoraISO() }), ...(estado === "esperando" && { conseguido: "" }) });
     const pintar = () => {
-      const filas = db.espera.filter((e) => (caraEspera === "abiertas") === (e.estado !== "cerrada")).map((e) => [e, e.estado === "cerrada" ? [] : llegoPara(e)]);
+      const filas = db.espera.filter((e) => (e.estado === "cerrada" ? caraEspera === "cerradas" : caraEspera === "abiertas" || (caraEspera === "conseguidos" && e.conseguido))).map((e) => [e, e.estado === "cerrada" ? [] : llegoPara(e)]);
+      const listo = (e, hay) => e.estado === "esperando" && (!!e.conseguido || hay.length > 0);
       const pedidos = new Map();
-      for (const e of db.espera) if (e.estado === "esperando") { const k = simple([e.tipo || e.que, e.modelo].filter(Boolean).join(" ")); pedidos.set(k, [(pedidos.get(k)?.[0] || 0) + 1, [e.tipo || e.que, e.modelo].filter(Boolean).join(" ")]); }
+      for (const e of db.espera) if (e.estado === "esperando" && !e.conseguido) { const k = simple([e.tipo || e.que, e.modelo].filter(Boolean).join(" ")); pedidos.set(k, [(pedidos.get(k)?.[0] || 0) + 1, [e.tipo || e.que, e.modelo].filter(Boolean).join(" ")]); }
       const top = [...pedidos.values()].filter(([n]) => n > 1).sort((a, b) => b[0] - a[0]).slice(0, 5);
       rellenar(resumen, top.length > 0 && h("p", { clase: "nota-aviso" }, icono("compras"), "Lo mas pedido: " + top.map(([n, t]) => t + " (" + n + ")").join(", ")));
-      listaPorPartes(caja, filas.sort(([a, x], [b, y]) => (y.length > 0) - (x.length > 0) || Date.parse(b.fecha) - Date.parse(a.fecha)), ([e, hay]) => h("article", { clase: "ficha" + (hay.length && e.estado === "esperando" ? " borde-verde orden" : "") },
-        h("div", { clase: "ficha-cabeza" }, h("div", null, h("strong", null, e.cliente), h("small", null, e.telefono + ". Desde " + formatoDia(e.fecha))), pastilla(...(hay.length && e.estado === "esperando" ? ["Ya llego", "verde"] : ESTADOS_ESPERA[e.estado]))),
+      listaPorPartes(caja, filas.sort(([a, x], [b, y]) => listo(b, y) - listo(a, x) || Date.parse(b.fecha) - Date.parse(a.fecha)), ([e, hay]) => h("article", { clase: "ficha" + (listo(e, hay) ? " borde-verde orden" : "") },
+        h("div", { clase: "ficha-cabeza" }, h("div", null, h("strong", null, e.cliente), h("small", null, e.telefono + ". Desde " + formatoDia(e.fecha))), pastilla(...(listo(e, hay) ? [e.conseguido ? "Conseguido" : "Ya llego", "verde"] : ESTADOS_ESPERA[e.estado]))),
         h("p", null, e.que + (e.modelo ? " para " + e.modelo : "")), e.tipo && h("p", null, pastilla(e.tipo, "azul")), e.nota && h("small", null, e.nota), e.fotos?.length > 0 && h("div", { clase: "fotos chicas" }, e.fotos.map((f, n) => h("img", { src: f, alt: "Foto " + (n + 1) + " de lo que busca " + e.cliente, loading: "lazy", onclick: () => verFoto(f, e.que) }))), hay.length > 0 && h("small", null, "Tienes: " + hay.slice(0, 4).map((x) => nombreCompleto(x) + " (" + x.cantidad + ")").join(", ")),
-        h("div", { clase: "acciones" }, e.estado !== "cerrada" && hay.length > 0 && boton("Avisar", "verde", async () => {
+        e.estado !== "cerrada" && marca("conseguido", "Ya conseguimos lo que busca" + (e.conseguido ? " (" + formatoDia(e.conseguido) + ")" : ""), !!e.conseguido, { onchange: (ev) => poner(e, { conseguido: ev.target.checked ? ahoraISO() : "" }) }),
+        h("div", { clase: "acciones" }, e.estado !== "cerrada" && (hay.length > 0 || e.conseguido) && boton("Avisar", "verde", async () => {
           if (await abrirWhatsApp(e.telefono, "Hola " + e.cliente + ", le escribimos de " + cfg.negocio.nombre + ". Ya nos llego lo que buscaba: " + e.que + (e.modelo ? " para " + e.modelo : "") + ". Se lo guardamos?")) cambiar(e, "avisado");
         }, "whatsapp"), e.estado !== "cerrada" && boton("Ya lo compro o no quiere", "secundario", () => cambiar(e, "cerrada")), e.estado === "cerrada" && boton("Volver a esperar", "secundario", () => cambiar(e, "esperando")), boton("Editar", "secundario", () => editarEspera(e)))),
-      "Nadie en espera. Anota aqui a quien pregunta por algo que no tienes.");
+      caraEspera === "conseguidos" ? "Nada marcado como conseguido." : "Nadie en espera. Anota aqui a quien pregunta por algo que no tienes.");
     };
-    agregar(cont, h("div", { clase: "acciones-vista" }, boton("+ Anotar cliente", "", () => editarEspera())), pestanas([["abiertas", "Esperando"], ["cerradas", "Cerradas"]], caraEspera, (v) => { caraEspera = v; pintar(); }), resumen, caja);
+    agregar(cont, h("div", { clase: "acciones-vista" }, boton("+ Anotar cliente", "", () => editarEspera())), pestanas([["abiertas", "Esperando"], ["conseguidos", "Conseguidos"], ["cerradas", "Cerradas"]], caraEspera, (v) => { caraEspera = v; pintar(); }), resumen, caja);
     pintar();
     return pintar;
   },

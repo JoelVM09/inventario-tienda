@@ -3,15 +3,39 @@
 // Dos secciones: lo que se pone por fuera del telefono y las piezas que van por dentro
 const SECCIONES_COMPAT = {
   accesorios: { nombre: "Accesorios", tipos: ["Cover", "Protector", "Otro"] },
-  piezas: { nombre: "Piezas", tipos: ["Pantalla", "Bateria", "Flex", "Otra pieza"] },
+  piezas: { nombre: "Piezas", tipos: ["Pantalla", "Bateria", "Flex", "Flex de audio", "Flex de encendido", "Flex pin", "Flex Main", "Flex pantalla", "Otra pieza"] },
 };
 // "Pieza" es el tipo unico que habia antes de separar las piezas por clase
-const seccionCompat = (tipo) => (tipo === "Pieza" || SECCIONES_COMPAT.piezas.tipos.includes(tipo) ? "piezas" : "accesorios");
+const seccionCompat = (tipo) => (SECCIONES_COMPAT.accesorios.tipos.includes(tipo) ? "accesorios" : "piezas"); // un tipo escrito por la tienda siempre es una pieza
+// Los tipos que la tienda agrega ("Camara trasera") no se guardan aparte: son los que usan sus grupos
+let propios = [], propiosDe = null;
+function tiposPropios() {
+  if (propiosDe !== db.compat) {
+    propiosDe = db.compat;
+    const m = new Map();
+    for (const c of db.compat) if (!c.borrado && c.tipo !== "Pieza" && seccionCompat(c.tipo) === "piezas" && !SECCIONES_COMPAT.piezas.tipos.includes(c.tipo)) m.set(simple(c.tipo), c.tipo);
+    propios = [...m.values()].sort((a, b) => b.length - a.length); // el mas largo primero: "Camara trasera" antes que "Camara"
+  }
+  return propios;
+}
+const tiposPieza = () => { const [otra, ...base] = [...SECCIONES_COMPAT.piezas.tipos].reverse(); return [...base.reverse(), ...[...tiposPropios()].sort((a, b) => a.localeCompare(b, "es")), otra]; };
+const tiposDe = (seccion) => (seccion === "piezas" ? tiposPieza() : SECCIONES_COMPAT.accesorios.tipos);
+// Buscar "Flex" trae todos los flex; "Otra pieza" trae tambien el tipo unico de antes
+const esTipo = (tipo, elegido) => elegido === "todos" || tipo === elegido || (elegido === "Flex" && /^flex /i.test(tipo)) || (elegido === "Otra pieza" && tipo === "Pieza");
+// Cual flex es, si lo dice con claridad. Si nombra dos ("encendido y volumen") queda como Flex
+const PISTAS_FLEX = [["Flex de encendido", /encend|power/], ["Flex de audio", /audio|volum/], ["Flex Main", /\bmain\b|principal|placa/], ["Flex pantalla", /pantalla|display|lcd|oled/], ["Flex pin", /\bpin\b|carga|puerto|conector/]];
+function cualFlex(categoria, nombre) {
+  for (const x of [categoria, nombre]) { const son = PISTAS_FLEX.filter(([, r]) => r.test(x)); if (son.length) return son.length === 1 ? son[0][0] : "Flex"; }
+  return "Flex";
+}
 function tipoArticulo(a) {
   if (!seVende(a)) return "";
   if (a.inventario === "piezas") {
     const clase = (x) => (/bater/.test(x) ? "Bateria" : /flex|puerto|conector|centro de carga|pin de carga/.test(x) ? "Flex" : /pantalla|display|lcd|oled|tactil|modulo/.test(x) ? "Pantalla" : "");
-    return clase(simple(a.categoria)) || clase(simple(a.nombre)) || "Otra pieza"; // la categoria manda: "Flex de pantalla" es un flex
+    const categoria = simple(a.categoria), nombre = simple(a.nombre), es = clase(categoria) || clase(nombre) || "Otra pieza"; // la categoria manda: "Flex de pantalla" es un flex
+    if (es !== "Flex" && es !== "Otra pieza") return es;
+    const propio = tiposPropios().find((t) => simple(t).split(/\s+/).filter((p) => p.length > 2).every((p) => (categoria + " " + nombre).includes(p)));
+    return propio || (es === "Flex" ? cualFlex(categoria, nombre) : es);
   }
   const t = simple(a.categoria + " " + a.nombre);
   return /protector|cristal|vidrio|mica|templado|ceramic/.test(t) ? "Protector" : /cover|funda|forro|case|carcasa/.test(t) ? "Cover" : "Otro";
@@ -108,7 +132,7 @@ function gruposDePiezas() {
     const modelos = a.inventario === "piezas" ? separarComas(a.modelos) : [];
     if (modelos.length < 2) continue;
     const tipo = tipoArticulo(a), claves = modelos.map(claveModelo);
-    if (db.compat.some((c) => !c.descartado && c.tipo === tipo && c.articulos?.includes(a.id) && claves.every((k) => c.modelos.some((x) => claveModelo(x) === k)))) continue; // ya esta en un grupo escrito a mano
+    if (db.compat.some((c) => !c.descartado && esTipo(tipo, c.tipo) && c.articulos?.includes(a.id) && claves.every((k) => c.modelos.some((x) => claveModelo(x) === k)))) continue; // ya esta en un grupo escrito a mano
     const k = tipo + "|" + [...claves].sort().join("|");
     if (m.has(k)) m.get(k).articulos.push(a.id); else m.set(k, { id: "pieza-" + a.id, tipo, modelos, nota: "", articulos: [a.id], deInventario: true });
   }
@@ -116,23 +140,23 @@ function gruposDePiezas() {
 }
 
 const filtroCompat = { texto: "", seccion: "accesorios", tipo: "todos" };
-// Articulos de una seccion que sirven para el modelo buscado, cada uno con su motivo
+// Articulos de una seccion que sirven para el modelo buscado: [articulo, motivo, si ya esta comprobado]
 function articulosPara(clave, corta, seccion, tipoElegido) {
   const r = [];
   const grupos = db.compat.filter((c) => !c.descartado && seccionCompat(c.tipo) === seccion && c.modelos.some((m) => esModelo(m, clave) || esModelo(m, corta)));
   for (const a of db.articulos) {
     const tipo = tipoArticulo(a);
-    if (!tipo || seccionCompat(tipo) !== seccion || (tipoElegido !== "todos" && tipo !== tipoElegido)) continue;
-    if (sirvePara(a, clave)) { r.push([a, "Hecha para este modelo"]); continue; }
+    if (!tipo || seccionCompat(tipo) !== seccion || !esTipo(tipo, tipoElegido)) continue;
+    if (sirvePara(a, clave)) { r.push([a, "Hecha para este modelo", true]); continue; }
     const enlaces = grupos.filter((c) => c.articulos?.includes(a.id));
     const enlace = enlaces.find((c) => c.verificado) || enlaces[0];
-    if (enlace) { r.push([a, enlace.verificado ? "Compatible, ya probada" : "Podria servir, la agregaste a este grupo (sin verificar)"]); continue; }
+    if (enlace) { r.push([a, enlace.verificado ? "Compatible, ya probada" : "Podria servir, la agregaste a este grupo (sin verificar)", !!enlace.verificado]); continue; }
     // Un flex u otra pieza suelta puede ser cualquier cosa: solo cuenta si la agregaron al grupo
     if (tipo === "Flex" || tipo === "Otra pieza") continue;
     const otro = (c) => c.modelos.find((m) => !esModelo(m, clave) && !esModelo(m, corta) && sirvePara(a, m));
-    const sirven = grupos.filter((c) => (c.tipo === tipo || (c.tipo === "Pieza" && seccion === "piezas")) && otro(c));
+    const sirven = grupos.filter((c) => (c.tipo === tipo || (c.tipo === "Pieza" && (tipo === "Pantalla" || tipo === "Bateria"))) && otro(c));
     const g = sirven.find((c) => c.verificado) || sirven[0];
-    if (g) r.push([a, (g.verificado ? "Sirve por ser compatible con " : "Podria servir, es de ") + otro(g) + (g.verificado ? "" : " (sin verificar)")]);
+    if (g) r.push([a, (g.verificado ? "Sirve por ser compatible con " : "Podria servir, es de ") + otro(g) + (g.verificado ? "" : " (sin verificar)"), !!g.verificado]);
   }
   return r.sort((x, y) => (y[0].cantidad > 0) - (x[0].cantidad > 0) || porNombre(x[0], y[0]));
 }
@@ -148,18 +172,25 @@ VISTAS.compat = {
     const modelos = h("datalist", { id: "modelos-compat" });
     const caja = h("div", { clase: "apilado" });
     const clases = h("div");
-    const pintarClases = () => clases.replaceChildren(pestanas([["todos", "Todo"], ...SECCIONES_COMPAT[f.seccion].tipos.filter((t) => t !== "Otro").map((t) => [t, t]), ["descartado", "No sirve"]], f.tipo, (v) => { f.tipo = v; pintar(); }));
+    let clasesPuestas = "";
+    const pintarClases = () => {
+      const tipos = tiposDe(f.seccion).filter((t) => t !== "Otro");
+      if (!["todos", "descartado", ...tipos].includes(f.tipo)) f.tipo = "todos"; // se borro el ultimo grupo de un tipo propio
+      if (clasesPuestas === (clasesPuestas = [f.seccion, f.tipo, ...tipos].join("|"))) return;
+      clases.replaceChildren(pestanas([["todos", "Todo"], ...tipos.map((t) => [t, t]), ["descartado", "No sirve"]], f.tipo, (v) => { f.tipo = v; pintar(); }));
+    };
     // Paginas, como en Inventario: al cambiar un filtro se vuelve a la primera; al guardar algo se queda en la misma
     const paginas = { tienes: { pagina: 0 }, grupos: { pagina: 0 }, piezas: { pagina: 0 } };
     let vistos = "";
     const pintar = () => {
+      pintarClases();
       const filtros = JSON.stringify(f);
       if (filtros !== vistos) { vistos = filtros; for (const p of Object.values(paginas)) p.pagina = 0; }
       const enPiezas = f.seccion === "piezas";
       modelos.replaceChildren(...[...new Set([...db.compat.flatMap((c) => c.modelos), ...db.articulos.flatMap((a) => separarComas(a.modelos))])].sort((a, b) => a.localeCompare(b, "es", { numeric: true })).map((m) => h("option", { value: m })));
       const clave = claveModelo(f.texto);
       const descartados = f.tipo === "descartado";
-      const deTipo = (c) => descartados || f.tipo === "todos" || c.tipo === f.tipo || (f.tipo === "Otra pieza" && c.tipo === "Pieza");
+      const deTipo = (c) => descartados || esTipo(c.tipo, f.tipo);
       const vivos = [...db.compat, ...(enPiezas ? gruposDePiezas() : [])].filter((c) => !c.borrado && seccionCompat(c.tipo) === f.seccion && !!c.descartado === descartados && deTipo(c));
       const con = (k) => vivos.filter((c) => !k || c.modelos.some((m) => claveModelo(m).includes(k)));
       let grupos = con(clave);
@@ -179,7 +210,7 @@ VISTAS.compat = {
         enPiezas && !clave && !descartados && [h("h2", null, "Tus piezas para un solo modelo"), listaPiezas]);
       if (clave && !descartados) listaPorPaginas(listaTienes, articulosPara(clave, corta, f.seccion, f.tipo), ([a, por]) => renglonCompat(a, por),
         "No tienes articulos registrados para ese modelo. Escribe los modelos en cada articulo para que aparezcan aqui.", paginas.tienes);
-      if (enPiezas && !clave && !descartados) listaPorPaginas(listaPiezas, db.articulos.filter((a) => a.inventario === "piezas" && separarComas(a.modelos).length === 1 && (f.tipo === "todos" || tipoArticulo(a) === f.tipo)).sort(porNombre),
+      if (enPiezas && !clave && !descartados) listaPorPaginas(listaPiezas, db.articulos.filter((a) => a.inventario === "piezas" && separarComas(a.modelos).length === 1 && esTipo(tipoArticulo(a), f.tipo)).sort(porNombre),
         (a) => renglonCompat(a, a.modelos), "Escribe los modelos en Inventario, Piezas, al editar cada una. Las que sirven para varios salen arriba, en su grupo.", paginas.piezas);
       listaPorPaginas(listaGrupos, grupos, (c) => h("article", { clase: "ficha" },
         h("div", { clase: "ficha-cabeza" }, h("strong", null, c.tipo), c.deInventario ? pastilla("Segun tu inventario", "azul") : pastilla(c.descartado ? "No sirve" : c.verificado ? "Verificado" : "Sin verificar", c.descartado ? "rojo" : c.verificado ? "verde" : "ambar")),
@@ -209,21 +240,27 @@ VISTAS.compat = {
       pintar();
     });
     texto.addEventListener("input", esperar(() => { f.texto = texto.value; pintar(); }));
-    agregar(cont, pestanas(Object.entries(SECCIONES_COMPAT).map(([id, s]) => [id, s.nombre]), f.seccion, (v) => { f.seccion = v; f.tipo = "todos"; pintarClases(); pintar(); }),
+    agregar(cont, pestanas(Object.entries(SECCIONES_COMPAT).map(([id, s]) => [id, s.nombre]), f.seccion, (v) => { f.seccion = v; f.tipo = "todos"; pintar(); }),
       h("div", { clase: "buscar" }, texto, modelos), clases,
       h("div", { clase: "acciones-vista" }, boton("+ Agregar compatibilidad", "", () => editarCompat(null, f.texto)), cargar, unir), caja);
-    pintarClases();
     pintar();
     return pintar;
   },
 };
 
+const TIPO_NUEVO = "+";
 function editarCompat(c, modelo = "") {
   const seccion = c ? seccionCompat(c.tipo) : filtroCompat.seccion;
   const enPiezas = seccion === "piezas";
-  const tipos = [...SECCIONES_COMPAT[seccion].tipos, ...(c?.tipo === "Pieza" ? ["Pieza"] : [])];
+  const tipos = [...tiposDe(seccion), ...(c?.tipo === "Pieza" ? ["Pieza"] : [])];
   const inicial = c?.tipo || (tipos.includes(filtroCompat.tipo) ? filtroCompat.tipo : enPiezas ? "Pantalla" : "Protector");
   const modelos = campoModelos(c ? c.modelos.join(", ") : modelo, enPiezas ? "Los telefonos que usan la misma pieza." : "Los telefonos que comparten el mismo cover o protector.");
+  const tipo = lista("tipo", [...tipos.map((t) => [t, t]), ...(enPiezas ? [[TIPO_NUEVO, "+ Agregar otro tipo..."]] : [])], inicial);
+  const nuevo = entrada("tipoNuevo", "", { maxlength: 40, placeholder: "Camara trasera, Tapa, Flex de volumen", list: "tipos-pieza" });
+  const otroTipo = h("div", { clase: "campo" }, campo("Como se llama ese tipo de pieza", nuevo, "Queda en la lista para las proximas."), h("datalist", { id: "tipos-pieza" }, cfg.categorias.piezas.filter((x) => !tipos.some((t) => simple(t) === simple(x)) && !/^otr/.test(simple(x))).map((x) => h("option", { value: x }))));
+  const verNuevo = () => { otroTipo.hidden = tipo.value !== TIPO_NUEVO; };
+  tipo.addEventListener("change", () => { verNuevo(); if (!otroTipo.hidden) nuevo.focus(); });
+  verNuevo();
   let enlazadas = (c?.articulos || []).filter((id) => buscar("articulos", id));
   const caja = h("div", { clase: "lista" });
   const tocado = () => caja.dispatchEvent(new Event("input", { bubbles: true }));
@@ -235,7 +272,7 @@ function editarCompat(c, modelo = "") {
   pintar();
   const f = formulario({
     titulo: c ? "Editar compatibilidad" : enPiezas ? "Agregar piezas compatibles" : "Agregar compatibilidad",
-    campos: [campo(enPiezas ? "Que pieza" : "Que comparten", lista("tipo", tipos, inicial)), modelos.nodo,
+    campos: [campo(enPiezas ? "Que pieza" : "Que comparten", tipo), otroTipo, modelos.nodo,
       enPiezas && h("div", { clase: "campo" }, h("span", null, "Piezas de tu inventario"), caja, boton("+ Agregar pieza compatible", "secundario", async () => {
         const a = await elegirArticulo({ titulo: "Que pieza sirve", inventario: "piezas", filtro: (x) => x.inventario === "piezas" && !enlazadas.includes(x.id) });
         if (!a) return;
@@ -245,7 +282,13 @@ function editarCompat(c, modelo = "") {
       }), h("small", null, "Opcional. Al buscar cualquiera de esos modelos, saldran estas piezas.")),
       campo("Nota", entrada("nota", c?.nota, { placeholder: enPiezas ? "Hay que cambiarle el marco" : "El hueco de la camara queda un poco grande" })), marca("verificado", "Ya lo probe y sirve", c ? c.verificado : true)],
     extra: c && boton("Eliminar", "secundario peligro", async () => { if (await eliminarCompat(c)) f.cerrar(); }),
-    async alGuardar(d) {
+    async alGuardar({ tipoNuevo, ...d }) {
+      if (d.tipo === TIPO_NUEVO) {
+        const texto = tipoNuevo.replace(/\s+/g, " ").trim();
+        if (!texto) { await avisar("Escribe como se llama ese tipo de pieza."); return false; }
+        if (SECCIONES_COMPAT.accesorios.tipos.some((t) => simple(t) === simple(texto)) || simple(texto) === "todos") { await avisar(texto + " va en la seccion Accesorios."); return false; }
+        d.tipo = tipos.find((t) => simple(t) === simple(texto)) || texto[0].toUpperCase() + texto.slice(1);
+      }
       const lista = separarComas(d.modelos);
       if (lista.length < 2 && !(lista.length === 1 && enlazadas.length)) { await avisar(enPiezas ? "Agrega al menos dos modelos, o un modelo y una pieza de tu inventario." : "Agrega al menos dos modelos."); return false; }
       await guardar({ compat: [{ ...(c || { id: nuevoId() }), ...d, modelos: lista, ...(enPiezas && { articulos: enlazadas }), ...(c?.descartado && d.verificado && { descartado: false }) }] });

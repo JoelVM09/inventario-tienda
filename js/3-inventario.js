@@ -205,7 +205,7 @@ VISTAS.inventario = {
     const f = filtrosInv;
     const resumen = h("div", { clase: "chips" });
     const inversion = h("div", { clase: "datos" });
-    const rejilla = h("div", { clase: "rejilla con-paginas" });
+    const rejilla = h("div", { clase: "rejilla con-paginas" }), sugiere = h("div", { clase: "apilado sugeridos" });
     const categorias = lista("categoria", [], null, { "aria-label": "Filtrar por categoria" });
     const estado = lista("estado", [["todos", "Todo estado"], ["disponible", "Disponible"], ["bajo", "Stock bajo"], ["agotado", "Agotado"]], f.estado, { "aria-label": "Filtrar por estado" });
     const orden = lista("orden", [["nombre", "Nombre (A-Z)"], ["ubicacion", "Ubicacion en tienda"], ["cantidad-asc", "Menos cantidad"],
@@ -246,7 +246,9 @@ VISTAS.inventario = {
       }
       const filtros = JSON.stringify([f, invActivo]);
       if (filtros !== vistos) { vistos = filtros; paginado.pagina = 0; }
-      listaPorPaginas(rejilla, articulosFiltrados(), (a) => { paginaInv.pagina = paginado.pagina; return tarjetaArticulo(a); }, todos.length === 0
+      const filtrados = articulosFiltrados();
+      pintarSugeridos(sugiere, f.texto, invActivo, !vende || filtrados.some((a) => a.cantidad > 0));
+      listaPorPaginas(rejilla, filtrados, (a) => { paginaInv.pagina = paginado.pagina; return tarjetaArticulo(a); }, todos.length === 0
         ? vende ? "Todavia no hay articulos aqui. Usa Nuevo articulo para agregar el primero." : "Agrega aqui lo que se gasta en el taller: estaño, flux, puntas de cautin, mallas, pinzas, agujas..."
         : "Ningun articulo coincide con la busqueda o los filtros.", paginado);
       paginaInv.filtros = filtros;
@@ -262,7 +264,7 @@ VISTAS.inventario = {
       h("div", { clase: "buscar" }, buscador), resumen,
       acciones,
       puede("costos") && h("details", { clase: "mas-datos" }, h("summary", null, "Cuanto vale este inventario"), inversion),
-      h("div", { clase: "filtros" }, estado, categorias, orden), rejilla);
+      h("div", { clase: "filtros" }, estado, categorias, orden), sugiere, rejilla);
     pintar();
     return pintar;
   },
@@ -433,21 +435,24 @@ async function eliminarArticulo(a) {
 }
 
 // ----- Elegir un articulo de una lista (lo usan combos, compras y reparaciones) -----
-function elegirArticulo({ titulo, filtro = () => true, inventario, detalle }) {
+// sugerir: si no hay lo que se busca, enseña lo que ya se comprobo que le sirve
+function elegirArticulo({ titulo, filtro = () => true, inventario, detalle, sugerir }) {
   return new Promise((resolver) => {
     let elegido = null;
     let cual = inventario || "todos";
     const texto = h("input", { type: "search", placeholder: "Buscar articulo", "aria-label": "Buscar articulo" });
-    const caja = h("div", { clase: "lista" });
-    const pintar = () => listaPorPartes(caja,
-      db.articulos.filter((a) => seVende(a) && (cual === "todos" || a.inventario === cual) && filtro(a) && coincide(texto.value, textoArticulo(a))).sort(porNombre),
-      (a) => h("button", { type: "button", clase: "fila-elegir", onclick: () => { elegido = a; v.cerrar(); } },
-        foto(a, "mini"), h("span", null, h("strong", null, nombreCompleto(a)),
-          h("small", null, detalle ? detalle(a) : "Quedan " + a.cantidad + (a.ubicacion ? ", " + a.ubicacion : "")))),
-      "Ningun articulo coincide.", 25);
+    const caja = h("div", { clase: "lista" }), sugiere = h("div", { clase: "apilado sugeridos" });
+    const fila = (a, por) => h("button", { type: "button", clase: "fila-elegir", onclick: () => { elegido = a; v.cerrar(); } },
+      foto(a, "mini"), h("span", null, h("strong", null, nombreCompleto(a)),
+        h("small", null, detalle ? detalle(a) : "Quedan " + a.cantidad + (a.ubicacion ? ", " + a.ubicacion : "")), por && h("small", null, por)));
+    const pintar = () => {
+      const l = db.articulos.filter((a) => seVende(a) && (cual === "todos" || a.inventario === cual) && filtro(a) && coincide(texto.value, textoArticulo(a))).sort(porNombre);
+      listaPorPartes(caja, l, (a) => fila(a), "Ningun articulo coincide.", 25);
+      pintarSugeridos(sugiere, texto.value, cual, !sugerir || l.some((a) => a.cantidad > 0), ([a, por]) => fila(a, por), filtro);
+    };
     const v = ventana({
       titulo, alCerrar: () => resolver(elegido),
-      cuerpo: [pestanas([["todos", "Todos"], ...Object.entries(INVENTARIOS).filter(([id]) => id !== "consumibles")], cual, (x) => { cual = x; pintar(); }), texto, caja],
+      cuerpo: [pestanas([["todos", "Todos"], ...Object.entries(INVENTARIOS).filter(([id]) => id !== "consumibles")], cual, (x) => { cual = x; pintar(); }), texto, caja, sugiere],
     });
     texto.addEventListener("input", esperar(pintar));
     pintar();
@@ -457,7 +462,7 @@ function elegirArticulo({ titulo, filtro = () => true, inventario, detalle }) {
 
 // Elige un articulo que se pueda vender (y cual telefono, si va por IMEI). Devuelve la linea lista, o null
 async function elegirParaVender({ titulo, inventario, filtro = () => true }) {
-  const a = await elegirArticulo({ titulo, inventario, filtro: (x) => x.cantidad > 0 && filtro(x), detalle: (x) => moneda(x.precio) + ", quedan " + x.cantidad });
+  const a = await elegirArticulo({ titulo, inventario, sugerir: true, filtro: (x) => x.cantidad > 0 && filtro(x), detalle: (x) => moneda(x.precio) + ", quedan " + x.cantidad });
   if (!a) return null;
   let imeis, telefono;
   if (a.porImei) {

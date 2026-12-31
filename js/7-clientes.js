@@ -37,20 +37,22 @@ VISTAS.clientes = {
     const caja = h("div", { clase: "rejilla" });
     const zonaViejos = h("div");
     const pintar = () => {
-      const act = actividadClientes();
+      const act = actividadClientes(), conPuntos = cfg.puntos.activo, puntos = conPuntos ? todosLosPuntos() : new Map(), tiene = (c) => puntos.get(c.id)?.total || 0;
+      const porPuntos = f.clase === "puntos" || f.clase === "usar";
       const chip = (clase, nombre, color, n) => h("button", { type: "button", clase: "chip " + color, "aria-pressed": String(f.clase === clase), onclick: () => { f.clase = clase; pintar(); } }, h("strong", null, String(n)), h("span", null, nombre));
       const debe = db.clientes.filter((c) => act.get(c.id).debe > 0).length;
       chips.replaceChildren(chip("todas", "Clientes", "", db.clientes.length), ...Object.entries(CLASES).map(([k, [n, color]]) => chip(k, n, color, db.clientes.filter((c) => act.get(c.id).clase === k).length)),
-        chip("debe", "Con deuda", "ambar", debe), chip("seguimiento", "Por contactar", "rojo", seguimientosHoy().length));
+        chip("debe", "Con deuda", "ambar", debe), chip("seguimiento", "Por contactar", "rojo", seguimientosHoy().length),
+        ...(conPuntos ? [chip("puntos", "Con puntos", "azul", db.clientes.filter((c) => tiene(c) > 0).length), chip("usar", "Pueden usar puntos", "verde", db.clientes.filter((c) => alcanzanPuntos(tiene(c))).length)] : []));
       const hoy = new Set(seguimientosHoy().map((c) => c.id));
-      const elegidos = db.clientes.filter((c) => (f.clase === "todas" || act.get(c.id).clase === f.clase || (f.clase === "debe" && act.get(c.id).debe > 0) || (f.clase === "seguimiento" && hoy.has(c.id))) &&
-        coincide(f.texto, c.nombre, c.telefono || "", c.etiquetas || "", c.cedula || "")).sort((a, b) => act.get(b.id).gastado - act.get(a.id).gastado || porNombre(a, b));
+      const elegidos = db.clientes.filter((c) => (f.clase === "todas" || act.get(c.id).clase === f.clase || (f.clase === "debe" && act.get(c.id).debe > 0) || (f.clase === "seguimiento" && hoy.has(c.id)) || (f.clase === "puntos" && tiene(c) > 0) || (f.clase === "usar" && alcanzanPuntos(tiene(c)))) &&
+        coincide(f.texto, c.nombre, c.telefono || "", c.etiquetas || "", c.cedula || "")).sort((a, b) => (porPuntos ? tiene(b) - tiene(a) : 0) || act.get(b.id).gastado - act.get(a.id).gastado || porNombre(a, b));
       listaPorPartes(caja, elegidos, (c) => {
         const x = act.get(c.id);
         return h("a", { clase: "ficha", href: "#/clientes/" + c.id },
           h("div", { clase: "ficha-cabeza" }, h("div", null, h("strong", null, c.nombre), h("small", null, c.telefono || "Sin telefono")), pastilla(...CLASES[x.clase])),
           h("small", null, plural(x.visitas, "visita", "visitas") + ", " + moneda(x.gastado) + (x.ultima ? ". Ultima: " + formatoDia(x.ultima) : "")),
-          (x.debe > 0 || c.etiquetas) && h("p", { clase: "pastillas" }, x.debe > 0 && pastilla("Debe " + moneda(x.debe), "ambar"), separarComas(c.etiquetas).map((e) => pastilla(e))));
+          (x.debe > 0 || c.etiquetas || conPuntos) && h("p", { clase: "pastillas" }, conPuntos && pastillaPuntos(tiene(c)), x.debe > 0 && pastilla("Debe " + moneda(x.debe), "ambar"), separarComas(c.etiquetas).map((e) => pastilla(e))));
       }, db.clientes.length === 0 ? "Todavia no hay clientes." : "Ningun cliente coincide.");
       const nombres = new Map(db.ventas.filter((v) => v.cliente && !buscarCliente(v.cliente)).map((v) => [simple(v.cliente).trim(), v.cliente.trim()]));
       zonaViejos.replaceChildren(...(nombres.size === 0 ? [] : [h("p", { clase: "nota-aviso" }, icono("clientes"), "Hay " + plural(nombres.size, "nombre", "nombres") + " en tus ventas que no estan en Clientes.",
@@ -62,9 +64,9 @@ VISTAS.clientes = {
     texto.addEventListener("input", esperar(() => { f.texto = texto.value; pintar(); }));
     agregar(cont, h("div", { clase: "acciones-vista" }, boton("+ Nuevo cliente", "", () => editarCliente()),
       puede("costos") && boton("Excel", "secundario", () => {
-        const act = actividadClientes();
-        descargarExcel([{ nombre: "Clientes", filas: [["Nombre", "Telefono", "Correo", "Direccion", "Clasificacion", "Visitas", "Gastado", "Debe", "Ultima visita", "Etiquetas"],
-          ...[...db.clientes].sort(porNombre).map((c) => { const x = act.get(c.id); return [c.nombre, c.telefono, c.correo, c.direccion, CLASES[x.clase][0], x.visitas, x.gastado, x.debe, x.ultima ? fechaLocal(x.ultima) : "", c.etiquetas]; })] }], "clientes");
+        const act = actividadClientes(), puntos = todosLosPuntos();
+        descargarExcel([{ nombre: "Clientes", filas: [["Nombre", "Telefono", "Correo", "Direccion", "Clasificacion", "Visitas", "Gastado", "Debe", "Ultima visita", "Etiquetas", ...(cfg.puntos.activo ? ["Puntos"] : [])],
+          ...[...db.clientes].sort(porNombre).map((c) => { const x = act.get(c.id); return [c.nombre, c.telefono, c.correo, c.direccion, CLASES[x.clase][0], x.visitas, x.gastado, x.debe, x.ultima ? fechaLocal(x.ultima) : "", c.etiquetas, ...(cfg.puntos.activo ? [puntos.get(c.id).total] : [])]; })] }], "clientes");
       })), zonaViejos, h("div", { clase: "buscar" }, texto), chips, caja);
     pintar();
     return pintar;

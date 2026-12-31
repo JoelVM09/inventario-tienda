@@ -355,7 +355,7 @@ async function cambiarEstado(o, estado) {
 
 // Tambien la llama una compra especial al llegar, con la pieza ya elegida
 async function usarPieza(o, pieza, cuantas) {
-  const a = pieza || await elegirArticulo({ titulo: "Pieza o producto a usar", inventario: "piezas", filtro: (x) => x.cantidad > 0 && !x.porImei });
+  const a = pieza || await elegirArticulo({ titulo: "Pieza o producto a usar", inventario: "piezas", filtro: (x) => x.cantidad > 0 && !x.porImei, sugerir: true });
   if (!a) return;
   const cantidad = cuantas || (a.cantidad === 1) ? cuantas || 1 : Math.round(numero(await pedir("Cantidad", "Cuantas " + nombreCompleto(a) + "? (hay " + a.cantidad + ")", 1, { type: "number", min: 1, max: a.cantidad })));
   if (!(cantidad > 0)) return;
@@ -490,8 +490,8 @@ function verReciboOrden(o, devuelta = 0) {
       venta && "Accesorios (factura " + numeroFactura(venta) + "): " + moneda(venta.total) + ", pagados", devuelta > 0 && "Devuelta: " + moneda(devuelta)],
     total: "Saldo: " + moneda(saldo),
     notas: [garantias.length > 0 && (o.garantiaCubre || cfg.recibo.cubre), cfg.recibo.garantiaReparacion, !entregado && cfg.retiro.limite > 0 && "Los equipos listos deben retirarse en un plazo de " + cfg.retiro.limite + " dias.",
-      entregado && puntosGanados(o) > 0 && "Puntos ganados: " + puntosGanados(o) + ". Tiene " + puntosDe(o.clienteId) + "."], firma: entregado ? o.firmaEntrega : o.firma,
+      entregado && puntosRecibo(o).join(". ")], firma: entregado ? o.firmaEntrega : o.firma,
   });
-  const texto = [cfg.negocio.nombre + ". Orden " + folio(varios.length > 1 ? grupoOrden(o)[0] : o), ...varios.flatMap((x) => ["Equipo: " + equipoTexto(x), "Falla: " + x.falla, "Estado: " + estadoOrden(x.estado)[1]]), precio > 0 && "Precio: " + moneda(precio), "Saldo: " + moneda(saldo)].filter(Boolean).join("\n");
+  const texto = [cfg.negocio.nombre + ". Orden " + folio(varios.length > 1 ? grupoOrden(o)[0] : o), ...varios.flatMap((x) => ["Equipo: " + equipoTexto(x), "Falla: " + x.falla, "Estado: " + estadoOrden(x.estado)[1]]), precio > 0 && "Precio: " + moneda(precio), "Saldo: " + moneda(saldo), ...(entregado ? puntosRecibo(o) : [])].filter(Boolean).join("\n");
   verRecibo("Recibo", hoja, o.telefono, texto, null, devuelta > 0 && h("div", { clase: "resultado-grande" }, h("span", null, "Devuelta"), h("strong", null, moneda(devuelta))));
 }

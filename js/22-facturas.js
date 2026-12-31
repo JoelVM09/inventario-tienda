@@ -5,11 +5,11 @@ function elegirCliente() {
   return new Promise((resolver) => {
     let elegido = null;
     const texto = h("input", { type: "search", placeholder: "Nombre, telefono o cedula", "aria-label": "Buscar cliente" }), caja = h("div", { clase: "lista" });
-    const tomar = (c) => { elegido = c; v.cerrar(); };
+    const tomar = (c) => { elegido = c; v.cerrar(); }, puntos = cfg.puntos.activo ? todosLosPuntos() : null;
     const pintar = () => {
       const digitos = texto.value.replace(/\D/g, ""); // 809-555 encuentra 8095551234
       listaPorPartes(caja, db.clientes.filter((c) => coincide(texto.value, c.nombre, c.telefono || "", c.cedula || "", c.etiquetas || "") || (digitos.length > 3 && String(c.telefono || "").replace(/\D/g, "").includes(digitos))).sort(porNombre),
-        (c) => h("button", { type: "button", clase: "fila-elegir", onclick: () => tomar(c) }, h("span", null, h("strong", null, c.nombre), h("small", null, c.telefono || "Sin telefono")), icono("flecha")), "Ningun cliente coincide.", 25);
+        (c) => h("button", { type: "button", clase: "fila-elegir", onclick: () => tomar(c) }, h("span", null, h("strong", null, c.nombre), h("small", null, c.telefono || "Sin telefono")), puntos && pastillaPuntos(puntos.get(c.id)?.total || 0), icono("flecha")), "Ningun cliente coincide.", 25);
     };
     const v = ventana({ titulo: "Buscar cliente", alCerrar: () => resolver(elegido), cuerpo: h("div", { clase: "apilado" }, texto, caja,
       puede("clientes") && boton("+ Nuevo cliente", "secundario", async () => { const c = await editarCliente(null, /\d{4}/.test(texto.value) ? { telefono: texto.value } : { nombre: texto.value }); if (c) tomar(c); })) });

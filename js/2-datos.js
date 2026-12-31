@@ -128,7 +128,7 @@ const DEFECTOS = {
   bancos: ["Banreservas", "Popular", "BHD"], // cada uno sale como una forma de pago por transferencia
   garantias: { diasAccesorio: 3, accesorios: 0, reparacion: 30 }, // dias, cuando el articulo no tiene los suyos. "accesorios" quedo para celulares y piezas sin instalar
   deposito: 50, // % que se sugiere pedir antes de comprar o cambiar una pieza
-  puntos: { activo: false, porCada: 100, valor: 1 }, // un punto por cada $100; cada punto vale $1
+  puntos: { activo: false, porCada: 100, valor: 1, minimo: 100 }, // un punto por cada $100; cada punto vale $1; se usan al juntar 100
   referidos: { activo: false, puntos: 50 },
   catalogo: { activo: false, precios: true, mensaje: "" },
   calidadObligatoria: true,
@@ -189,7 +189,8 @@ La garantía no cubre:
   servicios: ["Cambio de pantalla", "Cambio de bateria", "Puerto de carga", "Desbloqueo", "Software", "Placa", "Otros"],
   // porcentaje de la ganancia; se aplica a lo NUEVO. telefonos: lo que vende la Tienda (accesorios); celulares: los telefonos.
   // instalacion: para el tecnico, por pieza instalada en la caja y por reparacion
-  comision: { telefonos: 40, celulares: 20, instalacion: 50 },
+  // multiplo: los pagos salen redondos (de 10 en 10) y lo que sobra queda guardado para el proximo. 0 = pagar exacto
+  comision: { telefonos: 40, celulares: 20, instalacion: 50, multiplo: 10 },
   exigirCaja: false,
   avisoAlEntrar: true,
   retiro: { recordar: 7, limite: 30 },     // dias para equipos listos que no han retirado
